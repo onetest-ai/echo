@@ -1062,7 +1062,7 @@ No line on the sheet: handing a file over is the user's own act. Evidence: `jsho
   | `agent/rules/*.md` | rules | ≤ 10, ≤ 4 KB each |
   | `agent/guides/**/*.md` | reference | ≤ 50, ≤ 64 KB each |
 
-  ≤ 1 MB in all; no folder named `.claude` anywhere in it or in a skill folder (other dot files are left out);
+  no size cap in all (a skill's declared scripts may carry what they need: bundles, fonts, icons); no folder named `.claude` anywhere in it or in a skill folder (other dot files are left out);
   `${CLAUDE_PLUGIN_ROOT}` in them is the folder Echo lays them out in (`echo-host.md` § Layout). Claude reads them only
   when it works with the plugin. A plugin whose agent skill declares a script sets `"echo"` to the version that ships
   `agent`.
