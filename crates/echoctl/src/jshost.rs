@@ -1113,13 +1113,13 @@ fn service(id: &str, op: &str, arg: &Value) -> Result<Value> {
         }
         "fs.list" => {
             reads_folders(id)?;
-            let (root, rel) = (arg[0].as_str().unwrap_or(""), arg[1].as_str().unwrap_or(""));
-            let r = crate::grants::readable_root(id, root)?;
-            let dir = crate::grants::readable(id, root, rel)?;
+            let r = crate::grants::readable_root(id, arg[0].as_str().unwrap_or(""))?;
+            let dir = r.file(arg[1].as_str().unwrap_or(""))?;
             let mut out = vec![];
             for e in std::fs::read_dir(&dir)?.flatten() {
                 let Ok(t) = e.file_type() else { continue };
-                if t.is_symlink() || r.skips(&format!("{}/{}", rel.trim_matches('/'), e.file_name().to_string_lossy())) {
+                // Each by its real path: a folder reached by a link or another spelling hides what its thread leaves out.
+                if t.is_symlink() || r.skips(&r.under(&e.path())) {
                     continue;
                 }
                 out.push(json!({"name": e.file_name().to_string_lossy(), "dir": t.is_dir()}));
@@ -3727,7 +3727,7 @@ mod tests {
     fn a_plugin_reads_its_threads_folders_only_as_asked_read_only_and_without_what_a_thread_leaves_out() {
         let (_env, root) = paths::testenv::folders("jshost-thread-folders");
         let decks = root.join("Acme decks");
-        for (f, t) in [("intro.md", "hello Acme"), ("Archive/old.md", "hello old"), ("notes/draft-1.md", "hello draft"), (".private/key.md", "hello key"), ("img.png", "png")] {
+        for (f, t) in [("intro.md", "hello Acme"), ("Archive/old.md", "hello old"), ("notes/draft-1.md", "hello draft"), (".private/key.md", "hello key"), ("img.png", "png"), ("HR/2026/pay.md", "hello pay"), ("АРХИВ/old.md", "hello архив")] {
             std::fs::create_dir_all(decks.join(f).parent().unwrap()).unwrap();
             std::fs::write(decks.join(f), t).unwrap();
         }
@@ -3736,7 +3736,7 @@ mod tests {
         std::fs::write(other.join("x.md"), "hello other").unwrap();
         let t = crate::projects::create("Acme decks", None, None).unwrap();
         crate::projects::update(&t.id, |p| {
-            p.sources.push(crate::projects::Source { kind: "folder".into(), id: decks.display().to_string(), name: None, exclude: vec!["Archive/".into(), "*draft*".into()], subject: vec![] });
+            p.sources.push(crate::projects::Source { kind: "folder".into(), id: decks.display().to_string(), name: None, exclude: vec!["Archive/".into(), "*draft*".into(), "HR/*".into(), "Архив/".into()], subject: vec![] });
             Ok(())
         })
         .unwrap();
@@ -3752,6 +3752,7 @@ mod tests {
               ctx.command('walk', t((a) => ctx.fs.walk(a.root, {})))
               ctx.command('search', t((a) => ctx.fs.search(a.root, 'hello')))
               ctx.command('write', t((a) => ctx.fs.write(a.root, 'new.md', 'x')))
+              ctx.command('snap', t(async (a) => { const at = (await ctx.fs.snapshot(a.root, {})).path; return (await ctx.store.walk(at, {})).map((f) => f.path.slice(at.length + 1)).sort() }))
             }"#;
         let mut list = vec![];
         for (id, reads) in [("decks", json!(["threads", "thread_folders"])), ("plain", json!(["threads"]))] {
@@ -3774,11 +3775,13 @@ mod tests {
         // Its threads name their folders: the root `ctx.fs` reads them by, their name and what they leave out.
         let rows = run("decks", "threads", json!({}));
         let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t.id.as_str()).unwrap().clone();
-        assert_eq!(row["folders"], json!([{"id": decks.display().to_string(), "name": "Acme decks", "exclude": ["Archive/", "*draft*"]}]));
+        assert_eq!(row["folders"], json!([{"id": decks.display().to_string(), "name": "Acme decks", "exclude": ["Archive/", "*draft*", "HR/*", "Архив/"]}]));
         let r = decks.display().to_string();
         // Read without a pick; what the thread leaves out, and anything hidden, is kept from it.
         assert_eq!(run("decks", "read", json!({"root": r, "path": "intro.md"})), "hello Acme");
-        for p in ["Archive/old.md", "notes/draft-1.md", ".private/key.md"] {
+        assert_eq!(run("decks", "read", json!({"root": r, "path": "./intro.md"})), "hello Acme", "a ./ is no hidden name");
+        // Inside a folder left out, however deep (`HR/*`), and a Cyrillic glob in another case (`Архив/`, `АРХИВ`).
+        for p in ["Archive/old.md", "notes/draft-1.md", ".private/key.md", "HR/2026/pay.md", "АРХИВ/old.md", "архив/old.md"] {
             assert!(err(&run("decks", "read", json!({"root": r, "path": p}))).contains("left out"), "{p}");
             assert_eq!(run("decks", "stat", json!({"root": r, "path": p})), Value::Null, "{p}: not there for it");
         }
@@ -3791,8 +3794,22 @@ mod tests {
         assert_eq!(found, ["intro.md"]);
         let mut names: Vec<String> = run("decks", "list", json!({"root": r})).as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
         names.sort();
-        assert_eq!(names, ["img.png", "intro.md", "notes"], "no Archive, nothing hidden");
+        assert_eq!(names, ["img.png", "intro.md", "notes"], "no Archive, HR, АРХИВ, nothing hidden");
         assert!(run("decks", "list", json!({"root": r, "path": "notes"})).as_array().unwrap().is_empty(), "its draft left out");
+        assert!(run("decks", "list", json!({"root": r, "path": "HR/2026"})).get("error").is_some(), "a folder inside one left out");
+        // A link inside the folder to one it leaves out reaches nothing of it.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(decks.join("HR"), decks.join("people")).unwrap();
+            assert!(err(&run("decks", "read", json!({"root": r, "path": "people/2026/pay.md"}))).contains("left out"));
+            assert!(run("decks", "list", json!({"root": r, "path": "people/2026"})).get("error").is_some());
+            assert_eq!(run("decks", "stat", json!({"root": r, "path": "people/2026/pay.md"})), Value::Null);
+            std::fs::remove_file(decks.join("people")).unwrap();
+        }
+        // A snapshot copies only what it may read.
+        let mut snap: Vec<String> = run("decks", "snap", json!({"root": r})).as_array().unwrap_or_else(|| panic!("snapshot")).iter().map(|x| x.as_str().unwrap().to_string()).collect();
+        snap.sort();
+        assert_eq!(snap, ["img.png", "intro.md"]);
         // Read only; and only its threads' folders.
         assert!(run("decks", "write", json!({"root": r})).get("error").is_some());
         assert!(!decks.join("new.md").exists());
@@ -3801,6 +3818,16 @@ mod tests {
         let rows = run("plain", "threads", json!({}));
         assert!(rows.as_array().unwrap().iter().all(|r| r.get("folders").is_none()), "{rows}");
         assert!(run("plain", "read", json!({"root": r, "path": "intro.md"})).get("error").is_some());
+        // Echo's data folder, or a folder in it, is never a thread's folder a plugin reads (its calls, its threads).
+        let calls = paths::home().join("calls");
+        std::fs::create_dir_all(&calls).unwrap();
+        std::fs::write(calls.join("note.md"), "a call").unwrap();
+        crate::projects::update(&t.id, |p| {
+            p.sources.push(crate::projects::Source { kind: "folder".into(), id: calls.display().to_string(), name: None, exclude: vec![], subject: vec![] });
+            Ok(())
+        })
+        .unwrap();
+        assert!(run("decks", "read", json!({"root": calls.display().to_string(), "path": "note.md"})).get("error").is_some(), "the data folder's calls");
         // A closed thread's folder is read no more.
         crate::projects::update(&t.id, |p| {
             p.stage = crate::projects::Stage::Lost;

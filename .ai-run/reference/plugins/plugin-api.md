@@ -881,11 +881,12 @@ folders, read only — never what a thread leaves out"): the folder sources of t
 by their `id` as `root`. Read only: `write`, `append`, `mkdir`, `move`, `remove`, `copyIn`, `ctx.git`, Claude runs
 and sessions, `system.reveal` and `claude.session`'s folders stay the picked ones. Kept from the plugin, by the path
 under the folder once links are followed: what the thread's `exclude` globs name (`*` within a name, `**` across
-folders, `?` one character; a glob without `/` names a name anywhere, one ending in `/` a folder) and anything hidden
-(a dot name at any depth, an Office lock file `~$…`), as Echo's Brain reads the folder — `read` refuses it ("… is left
+folders, `?` one character; a glob without `/` names a name anywhere, one ending in `/` a folder; in any case, Cyrillic
+too), everything inside a folder they leave out however deep (`HR/*` keeps out `HR/2026/pay.xlsx`, as the Brain never
+enters it), and anything hidden (a dot name at any depth, an Office lock file `~$…`) — `read` refuses it ("… is left
 out of that thread's folder"), `stat` gives `null`, `list`, `walk`, `search` and `snapshot` leave it out; a folder in
 two open threads keeps out only what both leave out. A thread closed, its source removed, a folder hidden or holding
-Echo's own files: not read. Evidence: `grants::readable`, `grants::thread_folders`
+Echo's own files, Echo's data folder or a folder in it: not read. Evidence: `grants::Readable`, `grants::thread_folders`
 
 Hidden files and folders (a name starting with `.`) are read, never written — but for these, by their exact names
 (`.Claude` is not `.claude`; a link or a Windows short name checked as what it reaches), which `ctx.fs.write`,

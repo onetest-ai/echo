@@ -301,15 +301,16 @@ pub(super) fn stat(id: &str, root: &str, rel: &str, opts: &Value) -> Result<Valu
     let r = crate::grants::readable_root(id, root)?;
     let root = r.root.clone();
     let p = crate::grants::plain(&root, rel.trim_end_matches('/'))?;
-    // What its thread leaves out isn't there for the plugin.
-    if r.skips(&p.to_string_lossy().replace('\\', "/")) {
-        return Ok(Value::Null);
-    }
     let full = match (p.parent(), p.file_name()) {
         // Its folder by its real names (a link inside the root followed, never one out of it).
         (Some(up), Some(name)) => crate::grants::inside(&root, &up.to_string_lossy())?.join(name),
         _ => root.clone(),
     };
+    // What its thread leaves out isn't there for the plugin: where it is (its folder's real path) and, a link, where it
+    // leads.
+    if r.skips(&rel_of(&root, &full)) {
+        return Ok(Value::Null);
+    }
     let Ok(m) = std::fs::symlink_metadata(&full) else { return Ok(Value::Null) };
     let real = dunce::canonicalize(&full).ok().filter(|r| r.starts_with(&root)).map(|r| rel_of(&root, &r));
     if real.as_deref().is_some_and(|x| r.skips(x)) {
@@ -372,7 +373,7 @@ fn walk_base(id: &str, root: &str, o: &Value) -> Result<(crate::grants::Readable
     super::reads_folders(id)?;
     let r = crate::grants::readable_root(id, root)?;
     let base = match o["path"].as_str().filter(|p| !p.is_empty()) {
-        Some(rel) => crate::grants::readable(id, &r.root.display().to_string(), rel)?,
+        Some(rel) => r.file(rel)?,
         None => r.root.clone(),
     };
     Ok((r, base))
@@ -549,8 +550,12 @@ pub(super) fn snapshot(id: &str, root: &str, o: &Value) -> Result<Value> {
         exclude.push(crate::grants::plain(&root, e.trim_end_matches('/'))?.to_string_lossy().replace('\\', "/").to_lowercase());
     }
     let skip = |rel: &str| {
+        // Its thread's globs on the name as it is (they fold case themselves), the plugin's own in lower case.
+        if r.skips(rel) {
+            return true;
+        }
         let rel = rel.to_lowercase();
-        r.skips(&rel) || tool_folder(&rel) || exclude.iter().any(|e| rel == *e || rel.strip_prefix(e.as_str()).is_some_and(|r| r.starts_with('/')))
+        tool_folder(&rel) || exclude.iter().any(|e| rel == *e || rel.strip_prefix(e.as_str()).is_some_and(|r| r.starts_with('/')))
     };
     let (_making, room) = snapshot_room(id)?;
     let most_files = o["maxFiles"].as_u64().filter(|m| *m > 0).unwrap_or(SNAP_FILES).min(SNAP_FILES);
