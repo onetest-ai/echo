@@ -1053,11 +1053,13 @@ fn service(id: &str, op: &str, arg: &Value) -> Result<Value> {
                 "clients" => json!(crate::projects::clients().unwrap_or_default().into_iter().map(|c| json!({"id": c.id, "name": c.name, "aliases": c.aliases, "domains": c.domains})).collect::<Vec<_>>()),
                 "threads" => {
                     // Under `thread_folders` each row also names its folders — the `root` its `ctx.fs` reads them by.
+                    // Only the folders it may read: never one hidden, holding Echo's files or in its data folder.
+                    let readable: Vec<PathBuf> = if asked("thread_folders") { crate::grants::thread_folders(id).into_iter().map(|(d, _)| d).collect() } else { vec![] };
                     let folders = asked("thread_folders");
                     json!(crate::projects::list().into_iter().filter(|p| !p.stage.closed()).map(|p| {
                         let mut row = json!({"id": p.id, "name": p.name, "client": p.client, "stage": p.stage.id(), "group": p.stage.group(), "profile": crate::threadlinks::profile_of(&p)});
                         if folders {
-                            row["folders"] = json!(p.sources.iter().filter(|s| s.kind == "folder").map(|s| json!({"id": s.id, "name": s.name.clone().unwrap_or_else(|| Path::new(&s.id).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()), "exclude": s.exclude})).collect::<Vec<_>>());
+                            row["folders"] = json!(p.sources.iter().filter(|s| s.kind == "folder" && dunce::canonicalize(&s.id).is_ok_and(|d| readable.contains(&d))).map(|s| json!({"id": s.id, "name": s.name.clone().unwrap_or_else(|| Path::new(&s.id).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()), "exclude": s.exclude})).collect::<Vec<_>>());
                         }
                         row
                     }).collect::<Vec<_>>())
@@ -3828,6 +3830,9 @@ mod tests {
         })
         .unwrap();
         assert!(run("decks", "read", json!({"root": calls.display().to_string(), "path": "note.md"})).get("error").is_some(), "the data folder's calls");
+        let rows = run("decks", "threads", json!({}));
+        let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t.id.as_str()).unwrap();
+        assert_eq!(row["folders"].as_array().unwrap().len(), 1, "nor named on its thread: {row}");
         // A closed thread's folder is read no more.
         crate::projects::update(&t.id, |p| {
             p.stage = crate::projects::Stage::Lost;
