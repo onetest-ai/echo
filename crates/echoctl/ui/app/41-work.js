@@ -110,6 +110,27 @@ const dueFrom = (from) => (from && from.date ? `from the ${SOURCE_WORD[from.kind
 /** A task a later call, mail or chat only mentioned (#463), as text: "Looks done — the call Acme security review, 11 Nov:
  *  “…”". Plain text: the caller escapes it. */
 const looksDone = (l) => (l ? `Looks done — the ${SOURCE_WORD[l.kind] || 'item'}${l.title ? ` ${l.title}` : ''}, ${shortDate(l.date)}: “${l.quote}”` : '')
+/** Two titles offered as the same work (#909), as pieces to show: the words they share at the start (over eight) cut
+ *  to the last five, at the end (over four) to the first three, beside "…"; the words that differ marked. `[{text, diff}]`
+ *  each; plain text: the caller escapes it. Titles with nothing in common at either end come whole, nothing marked. */
+function samePair(a, b) {
+  const A = String(a || '').split(/\s+/).filter(Boolean), B = String(b || '').split(/\s+/).filter(Boolean)
+  let p = 0
+  while (p < A.length && p < B.length && A[p] === B[p]) p++
+  let e = 0
+  while (e < A.length - p && e < B.length - p && A[A.length - 1 - e] === B[B.length - 1 - e]) e++
+  const side = (W) => {
+    if (!p && !e) return [{ text: W.join(' '), diff: false }]
+    const out = []
+    if (p) out.push({ text: p > 8 ? '… ' + W.slice(p - 5, p).join(' ') : W.slice(0, p).join(' '), diff: false })
+    if (W.length - p - e > 0) out.push({ text: W.slice(p, W.length - e).join(' '), diff: true })
+    if (e) out.push({ text: e > 4 ? W.slice(W.length - e, W.length - e + 3).join(' ') + ' …' : W.slice(W.length - e).join(' '), diff: false })
+    return out
+  }
+  return [side(A), side(B)]
+}
+/** Why Echo offers it: the words it came from, or Echo's own note (an older note began "Same as T001 “…”?"). */
+const sameWhy = (s) => (s.quote ? `“${s.quote}”` : String(s.note || '').replace(/^Same as \S+ “[^”]*”\?\s*/, ''))
 // end of the work-status block
 /** Where a record came from: its day and the call ("today · weekly 12:05"). */
 function workOrigin(w, n) {
@@ -340,9 +361,16 @@ function projectWork(p) {
       const q = proposalText(r.p)
       return rv(`${esc(q)}${r.p.reason ? ` <span class="set-sub">${esc(r.p.reason)}</span>` : ''}`, `${q}${r.p.reason ? ` — ${r.p.reason}` : ''}`, decide(r.p.mid), refuse(r.p.mid))
     }
+    if (r.s && r.s.op === 'suggest_merge') {
+      const to = N[r.s.to] || { title: r.s.to }, [mine, theirs] = samePair(r.n.title, to.title), why = sameWhy(r.s)
+      const from = dueFrom((S.pj.work.evidence || {})[r.s.evidence])
+      const line = (tag, parts) => `<span class="wk-rv-line"><span class="wk-rv-tag">${esc(tag)}</span> ${parts.map((x) => x.diff ? `<mark class="wk-diff">${esc(x.text)}</mark>` : esc(x.text)).join(' ')}</span>`
+      return `<div class="wk-rv wk-rv-pair" role="group" aria-label="To review"><span class="wk-rv-q" title="${esc(`New: ${r.n.title}\nAlready open: ${to.title}${why ? `\n${why}` : ''}`)}"><span class="wk-rv-line"><b>Same work?</b>${why ? ` <span class="set-sub">${esc(why)}</span>` : ''}</span>${line(`New${from ? ` · ${from}` : ''}`, mine)}${line('Already open', theirs)}</span>`
+        + `<button class="btn primary" data-pj="ledger" data-body='${esc(JSON.stringify({ op: 'accept', target: r.s.mid }))}'>Merge</button><button class="btn ghost" data-pj="ledger" data-body='${esc(JSON.stringify({ op: 'reject', target: r.s.mid }))}'>Keep both</button></div>`
+    }
     if (r.s) {
-      const q = `${r.s.op === 'suggest_merge' ? 'Same work as' : 'Belongs under'} ${(N[r.s.to] || {}).title || r.s.to}?`, w = `${r.n.title} — ${r.s.quote ? `“${r.s.quote}”` : r.s.note || ''}`
-      return rv(`${esc(r.s.op === 'suggest_merge' ? 'Same work as' : 'Belongs under')} <b>${esc((N[r.s.to] || {}).title || r.s.to)}</b>? <span class="set-sub">${esc(w)}</span>`, `${q} ${w}`, decide(r.s.mid), refuse(r.s.mid))
+      const q = `Belongs under ${(N[r.s.to] || {}).title || r.s.to}?`, w = `${r.n.title} — ${r.s.quote ? `“${r.s.quote}”` : r.s.note || ''}`
+      return rv(`Belongs under <b>${esc((N[r.s.to] || {}).title || r.s.to)}</b>? <span class="set-sub">${esc(w)}</span>`, `${q} ${w}`, decide(r.s.mid), refuse(r.s.mid))
     }
     const w = `“${r.weak.quote || ''}”`
     return rv(`Is <b>${esc(r.n.title)}</b> done? <span class="set-sub">${esc(w)}</span>`, `Is ${r.n.title} done? ${w}`, `<button class="btn primary" data-pj="ledger" data-body='${esc(JSON.stringify({ op: 'edit', node: r.n.id, set: { state: 'done' } }))}'>Done</button>`, `<button class="btn ghost" data-pj="node" data-node="${esc(r.n.id)}">Look</button>`)

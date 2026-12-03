@@ -13,8 +13,8 @@ const end = src.indexOf('// end of the work-status block', start)
 assert.ok(start >= 0 && end > start, 'the work-status block not found in app.js')
 const ymd = src.match(/^const ymd = .*$/m)
 assert.ok(ymd, '`const ymd` not found in app.js')
-const { workStatus, cardCategory, workOwners, workFilter, cardLate, cardWaits, relDay, dueFrom, looksDone, workToReview, proposalText, pluginHistory } =
-  new Function(`${ymd[0]}\n${src.slice(start, end)}\nreturn { workStatus, cardCategory, workOwners, workFilter, cardLate, cardWaits, relDay, dueFrom, looksDone, workToReview, proposalText, pluginHistory }`)()
+const { workStatus, cardCategory, workOwners, workFilter, cardLate, cardWaits, relDay, dueFrom, looksDone, workToReview, proposalText, pluginHistory, samePair, sameWhy } =
+  new Function(`${ymd[0]}\n${src.slice(start, end)}\nreturn { workStatus, cardCategory, workOwners, workFilter, cardLate, cardWaits, relDay, dueFrom, looksDone, workToReview, proposalText, pluginHistory, samePair, sameWhy }`)()
 
 const tests = []
 const test = (name, f) => tests.push([name, f])
@@ -32,6 +32,17 @@ test("a plugin's write in a task's history names the plugin, what it changed, wh
   assert.equal(pluginHistory({ op: 'create', plugin_name: 'Acme Tracker', reason: 'next step' }), 'Acme Tracker created it — next step')
   assert.equal(pluginHistory({ op: 'set', plugin_name: 'Acme Tracker', set: { state: 'done', due: '2026-11-28' }, ignored: ['due'], reason: 'won' }), 'Acme Tracker: done · kept yours: due — won')
   assert.equal(pluginHistory({ op: 'set', plugin: 'tracker', set: { internal_owner: 'Dana Lee' }, ignored: ['internal_owner'] }), 'tracker: nothing changed · kept yours: owner')
+})
+
+test('two titles offered as the same work show what differs, the shared words cut short (#909)', () => {
+  const show = (parts) => parts.map((x) => (x.diff ? `[${x.text}]` : x.text)).join(' ')
+  const [a, b] = samePair("Update status, next steps and due date on the Acme 'T501 SOW 3 - AI Transformation Lead' pursuit engagement in the CRM", "Update status, next steps and due date on the Acme 'T501 SOW 2 - Senior Portfolio Manager' pursuit engagement in the CRM")
+  assert.equal(show(a), "… on the Acme 'T501 SOW [3 - AI Transformation Lead'] pursuit engagement in …")
+  assert.equal(show(b), "… on the Acme 'T501 SOW [2 - Senior Portfolio Manager'] pursuit engagement in …")
+  assert.deepEqual(samePair('Send Acme the SSO checklist today', 'Send Acme the SSO checklist').map(show), ['Send Acme the SSO checklist [today]', 'Send Acme the SSO checklist'], 'a short shared start stays whole')
+  assert.deepEqual(samePair('Book the demo', 'Call Acme back'), [[{ text: 'Book the demo', diff: false }], [{ text: 'Call Acme back', diff: false }]], 'nothing shared at either end: whole, unmarked')
+  assert.equal(sameWhy({ quote: 'can you send it' }), '“can you send it”')
+  assert.equal(sameWhy({ note: "Same as T001 “Send Acme the SSO checklist”? Their titles share most words (Echo's check, no model)." }), "Their titles share most words (Echo's check, no model).", 'no id from an older note')
 })
 
 test('a blocked task that also waits for someone is blocked in the tree and on the board (#125)', () => {

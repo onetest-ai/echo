@@ -33,7 +33,7 @@ auto: [tests/auto/specs/S-25.spec.mjs]
 | # | Action | Expected Result |
 |---|---|---|
 | 1 | Navigate to `{{base_url}}/#project/acme-rollout/work` and read the text at the right of the bar (`.wk-sync`) | It reads "Synced " and a time as the browser's locale writes it ("06:09 AM" in en-US, "06:09" in en-GB), then "3 calls to read" and "3 to review" (the last in amber); the button "Sync now" is enabled (not pressed) |
-| 2 | In Acme rollout read the list above the board ("To review") | Three lines: "Same work as … ?" for T004 with Yes and No, "Belongs under … ?" for T006 with Yes and No, "Is Answer the security questionnaire done?" with Done and Look; none is pressed |
+| 2 | In Acme rollout read the list above the board ("To review") | Three rows: "Same work?" with "New" (the help desk guide) and "Already open" (the training deck), with Merge and Keep both; "Belongs under … ?" for T006 with Yes and No, "Is Answer the security questionnaire done?" with Done and Look; none is pressed |
 | 3 | Navigate to `{{base_url}}/#project/acme-renewal/work` and read `.wk-sync` | It reads "Not synced yet" |
 | 4 | Navigate to `{{base_url}}/#project/umbrella-proposal/work` and read `.wk-sync` | It reads "Not synced yet" |
 | 5 | Navigate to `{{base_url}}/#project/globex-pilot/work` and read `.wk-sync` | It reads "Sync failed" in red, with no count of calls to read although 5 wait; hovering it gives "Claude Code exited with an error (exit 1)" |

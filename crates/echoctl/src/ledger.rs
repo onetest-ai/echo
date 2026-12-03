@@ -1892,6 +1892,14 @@ mod tests {
         for c in r["created"].as_array().unwrap() {
             assert!(t[c["id"].as_str().unwrap()].suggestions.is_empty(), "{c}");
         }
+        // Two SOWs of one pursuit (#909): the same long words, a different number — two pieces of work.
+        let sow = |n: &str, role: &str| json!({"op": "create", "kind": "task", "parent": "S001", "type": "action", "internal_owner": "Me", "quote": "can you send it this week",
+            "title": format!("Update status, next steps and due date on the Acme 'T501 SOW {n} - {role}' pursuit engagement in the CRM")});
+        apply(&id, ev, &[sow("2", "Senior Portfolio Manager")]).unwrap();
+        let r = apply(&id, ev, &[sow("3", "AI Transformation Lead")]).unwrap();
+        let t = fold(&l).unwrap().nodes;
+        let third = r["created"][0]["id"].as_str().unwrap_or_else(|| panic!("{r}"));
+        assert!(t[third].suggestions.is_empty(), "{:?}", t[third].suggestions);
     }
 
     #[test]
