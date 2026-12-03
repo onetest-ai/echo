@@ -240,6 +240,8 @@ fn dry_run(id: &str, dir: &Path) -> Result<(Value, Option<String>)> {
             match op.as_str() {
                 "id" => json!({"value": id}),
                 "terminal" => json!({"value": true}),
+                // What `ctx` holds from the start is as the real host half's: an apply may read it.
+                "host" => json!({"value": {"name": "Echo", "version": env!("CARGO_PKG_VERSION")}}),
                 _ => json!({"value": null}),
             }
             .to_string()
@@ -433,7 +435,7 @@ pub(crate) mod tests {
                 ctx.command('refresh', () => 1)
                 const api = ctx.expose('Search and links across the vaults')
                 api.command('search', async ({query, limit = 10}) => [query, limit], {description: 'Find notes by words', reads: true, args: {query: 'what to find'}})
-                api.command('backlinks', (a) => a, {description: 'Who links to a note'})
+                api.command('backlinks', (a) => a, {description: `Who links to a note, in ${ctx.host.name}`})
                 api.command('nameless', () => 1, {})
                 api.command('__hidden', () => 1, {description: 'x'})
                 try { api.command('refresh', () => 2, {description: 'again'}) } catch (e) { ctx.log(e.message) }
@@ -453,6 +455,7 @@ pub(crate) mod tests {
             Arg { name: "limit".into(), optional: true, default: Some("10".into()), about: None },
         ]);
         assert_eq!((o.commands[1].args.clone(), o.commands[1].reads), (None, false));
+        assert_eq!(o.commands[1].description, "Who links to a note, in Echo", "ctx.host is there in the dry run too");
         // Each problem said for the author: no description, Echo's own name, apply's throw.
         assert_eq!(found.problems.len(), 3, "{:?}", found.problems);
         assert!(found.problems.iter().any(|p| p.starts_with("“nameless” left out")) && found.problems.iter().any(|p| p.starts_with("“__hidden” left out")));

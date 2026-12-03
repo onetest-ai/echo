@@ -1263,7 +1263,8 @@ Evidence: `jshost::work::check_rows`
 
 ## Client half
 
-- The client half exports `apply(ctx)`; its `ctx`: `host` (§ Host half), `call(command, args, {files})` (the host half's commands; `files`:
+- The client half exports `apply(ctx)`; its `ctx`: `host` (§ Host half),
+  `call(command, args, {files})` (the host half's commands; `files`:
   handles it was given, passed to the command as its own; sent as `POST /api/plugin/<id>/call/<command>` with
   `{args, files}` as its JSON body, 4 MB at most — more is refused, "too much for one plugin call: 4 MB at most"; any
   other method is refused; the plugin installed and on), `onFileDrop(fn)` (macOS: files dropped on the window while its
