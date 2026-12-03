@@ -33,7 +33,6 @@ const MAX_RULES: usize = 10;
 const MAX_RULE: u64 = 4 * 1024;
 const MAX_GUIDES: usize = 50;
 const MAX_GUIDE: u64 = 64 * 1024;
-const MAX_AGENT: u64 = 1024 * 1024;
 /// Limits of what a host half gives (`ctx.agent.set`).
 #[cfg_attr(not(feature = "js"), allow(dead_code))]
 const MAX_ENTRIES: usize = 20;
@@ -200,7 +199,7 @@ pub fn problems(dir: &Path, m: &Manifest) -> Vec<Problem> {
         put("agent/", "the manifest has “agent”: the package needs the folder agent/ with a CLAUDE.md".into());
         return out;
     }
-    let (mut total, mut rules, mut guides, mut skills, mut claude) = (0u64, 0usize, 0usize, 0usize, false);
+    let (mut rules, mut guides, mut skills, mut claude) = (0usize, 0usize, 0usize, false);
     let mut stack = vec![root.clone()];
     while let Some(d) = stack.pop() {
         let Ok(rd) = fs::read_dir(&d) else { continue };
@@ -233,7 +232,6 @@ pub fn problems(dir: &Path, m: &Manifest) -> Vec<Problem> {
                 }
                 continue;
             }
-            total += md.len();
             let text = || fs::read(&path).ok().is_some_and(|b| std::str::from_utf8(&b).is_ok());
             let md_file = rel.last().is_some_and(|n| n.ends_with(".md"));
             match rel.first().map(String::as_str) {
@@ -279,9 +277,6 @@ pub fn problems(dir: &Path, m: &Manifest) -> Vec<Problem> {
     }
     if guides > MAX_GUIDES {
         put("agent/guides/", format!("{guides} guides: {MAX_GUIDES} at most"));
-    }
-    if total > MAX_AGENT {
-        put("agent/", format!("{} KB: agent/ is 1 MB at most", total / 1024));
     }
     out
 }
@@ -1589,7 +1584,6 @@ mod tests {
             ("agent/rules/x.txt: agent/rules/ holds .md files only", Box::new(|d: &Path| write(&d.join("agent/rules/x.txt"), "x"))),
             ("agent/guides/: 51 guides: 50 at most", Box::new(|d: &Path| (0..51).for_each(|i| write(&d.join(format!("agent/guides/g{i}.md")), "x")))),
             ("agent/guides/a/big.md: a guide is 64 KB at most", Box::new(|d: &Path| write(&d.join("agent/guides/a/big.md"), &"x".repeat(64 * 1024 + 1)))),
-            ("agent/: 1088 KB: agent/ is 1 MB at most", Box::new(|d: &Path| (0..17).for_each(|i| write(&d.join(format!("agent/guides/g{i}.md")), &"x".repeat(64 * 1024))))),
             ("agent/notes.md: agent/ holds only CLAUDE.md", Box::new(|d: &Path| write(&d.join("agent/notes.md"), "x"))),
             ("agent/skills/: 21 skills: 20 at most", Box::new(|d: &Path| (0..21).for_each(|i| skill(&d.join(format!("agent/skills/s{i}")), &format!("s{i}"))))),
             ("agent/skills/Bad_Name/SKILL.md: skill “agent/skills/Bad_Name”: its folder is named as a skill", Box::new(|d: &Path| skill(&d.join("agent/skills/Bad_Name"), "Bad_Name"))),
