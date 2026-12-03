@@ -777,6 +777,7 @@ fn service(id: &str, op: &str, arg: &Value) -> Result<Value> {
     Ok(match op {
         "id" => json!(id),
         "terminal" => json!(!TIMERS.load(Ordering::Relaxed)),
+        "host" => json!({"name": "Echo", "version": env!("CARGO_PKG_VERSION")}),
         "net.websocket" | "net.send" | "net.close" | "http.stream" | "http.cancel" => net::service(id, op, arg)?,
         "log" => {
             eprintln!("plugin {id}: [{}] {}", s(&arg[0]), s(&arg[1]));
@@ -1483,6 +1484,7 @@ mod tests {
               let ticks = 0
               ctx.every(10, () => { ticks++ })
               ctx.command('greet', (a) => `hello ${a.name} from ${ctx.id}`)
+              ctx.command('host', () => { try { ctx.host.name = 'Other' } catch (e) { /* read-only */ } return ctx.host })
               ctx.command('save', (a) => { ctx.store.write('notes/a.txt', a.text); return ctx.store.list('notes') })
               ctx.command('read', () => ctx.store.read('notes/a.txt'))
               ctx.command('later', async () => { await null; return 42 })
@@ -1506,6 +1508,7 @@ mod tests {
             None
         }));
         assert_eq!(greet.unwrap(), "hello Ann from hello");
+        assert_eq!(call("hello", "host", &json!({})).unwrap(), json!({"name": "Echo", "version": env!("CARGO_PKG_VERSION")}), "the app it runs in, read-only");
         assert_eq!(call("hello", "save", &json!({"text": "x"})).unwrap(), json!(["a.txt"]));
         assert_eq!(call("hello", "read", &json!({})).unwrap(), "x");
         // What it keeps, all of it or its cache: its own files only — the user's settings, written by Echo, aren't counted.
