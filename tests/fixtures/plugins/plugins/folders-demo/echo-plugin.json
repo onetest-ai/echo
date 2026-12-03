@@ -1,0 +1,10 @@
+{
+  "id": "folders-demo",
+  "name": "Folders demo",
+  "version": "0.1.0",
+  "summary": "A test plugin: reads the folders of the user's threads, read only, without picking them (tests/cases/plugins/TC-251, TC-252).",
+  "main": "main.js",
+  "uses": {
+    "echo": { "read": ["threads", "thread_folders"] }
+  }
+}

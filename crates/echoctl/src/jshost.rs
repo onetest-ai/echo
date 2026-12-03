@@ -698,6 +698,16 @@ fn uses(id: &str, cap: &str) -> Result<Value> {
     m.uses.get(cap).cloned().ok_or_else(|| anyhow!("{id} didn't ask for “{cap}” when it was installed"))
 }
 
+/// `ctx.fs`'s reads: a plugin that asked for folders, or to read the folders of the user's threads (`thread_folders`);
+/// which folder it may read is `grants::readable`'s.
+fn reads_folders(id: &str) -> Result<()> {
+    match uses(id, "folders") {
+        Ok(_) => Ok(()),
+        Err(_) if crate::grants::reads_thread_folders(id) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// `ctx.claude.hasPlugin` / `installPlugin`: only for the Claude Code plugin the plugin's manifest names as its channel
 /// (`uses.channel.plugin`, what its install sheet shows).
 fn may_touch_claude_plugin(id: &str, spec: &str) -> Result<()> {
@@ -1041,12 +1051,24 @@ fn service(id: &str, op: &str, arg: &Value) -> Result<Value> {
                 "people" => crate::share::people()?,
                 "dictionary" => crate::share::dictionary()?,
                 "clients" => json!(crate::projects::clients().unwrap_or_default().into_iter().map(|c| json!({"id": c.id, "name": c.name, "aliases": c.aliases, "domains": c.domains})).collect::<Vec<_>>()),
-                "threads" => json!(crate::projects::list().into_iter().filter(|p| !p.stage.closed()).map(|p| json!({"id": p.id, "name": p.name, "client": p.client, "stage": p.stage.id(), "group": p.stage.group(), "profile": crate::threadlinks::profile_of(&p)})).collect::<Vec<_>>()),
+                "threads" => {
+                    // Under `thread_folders` each row also names its folders — the `root` its `ctx.fs` reads them by.
+                    let folders = asked("thread_folders");
+                    json!(crate::projects::list().into_iter().filter(|p| !p.stage.closed()).map(|p| {
+                        let mut row = json!({"id": p.id, "name": p.name, "client": p.client, "stage": p.stage.id(), "group": p.stage.group(), "profile": crate::threadlinks::profile_of(&p)});
+                        if folders {
+                            row["folders"] = json!(p.sources.iter().filter(|s| s.kind == "folder").map(|s| json!({"id": s.id, "name": s.name.clone().unwrap_or_else(|| Path::new(&s.id).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()), "exclude": s.exclude})).collect::<Vec<_>>());
+                        }
+                        row
+                    }).collect::<Vec<_>>())
+                }
+                // Read through `ctx.fs` and the `folders` of `threads`; nothing of its own here.
+                "thread_folders" => bail!("thread_folders gives each thread's folders on echo.read('threads'); read them with ctx.fs"),
                 "calls" => crate::share::calls(&opt)?,
                 "calendar" => crate::share::calendar(&opt)?,
                 "me" => crate::share::me()?,
                 "recording" => crate::share::recording(),
-                o => bail!("Echo doesn't share “{o}” (clients, threads, people, dictionary, sources, source, calls, calendar, me, recording)"),
+                o => bail!("Echo doesn't share “{o}” (clients, threads, thread_folders, people, dictionary, sources, source, calls, calendar, me, recording)"),
             }
         }
         "me" => {
@@ -1090,12 +1112,14 @@ fn service(id: &str, op: &str, arg: &Value) -> Result<Value> {
             Value::Null
         }
         "fs.list" => {
-            uses(id, "folders")?;
-            let dir = crate::grants::resolve(id, arg[0].as_str().unwrap_or(""), arg[1].as_str().unwrap_or(""))?;
+            reads_folders(id)?;
+            let (root, rel) = (arg[0].as_str().unwrap_or(""), arg[1].as_str().unwrap_or(""));
+            let r = crate::grants::readable_root(id, root)?;
+            let dir = crate::grants::readable(id, root, rel)?;
             let mut out = vec![];
             for e in std::fs::read_dir(&dir)?.flatten() {
                 let Ok(t) = e.file_type() else { continue };
-                if t.is_symlink() {
+                if t.is_symlink() || r.skips(&format!("{}/{}", rel.trim_matches('/'), e.file_name().to_string_lossy())) {
                     continue;
                 }
                 out.push(json!({"name": e.file_name().to_string_lossy(), "dir": t.is_dir()}));
@@ -1103,8 +1127,8 @@ fn service(id: &str, op: &str, arg: &Value) -> Result<Value> {
             json!(out)
         }
         "fs.read" => {
-            uses(id, "folders")?;
-            let f = crate::grants::resolve(id, arg[0].as_str().unwrap_or(""), arg[1].as_str().unwrap_or(""))?;
+            reads_folders(id)?;
+            let f = crate::grants::readable(id, arg[0].as_str().unwrap_or(""), arg[1].as_str().unwrap_or(""))?;
             let max = arg[2].as_u64().filter(|m| *m > 0).unwrap_or(1 << 20).min(4 << 20);
             json!(folders::read_text(&f, arg[1].as_str().unwrap_or(""), max, arg[3].as_bool() == Some(true))?)
         }
@@ -3698,4 +3722,96 @@ mod tests {
         plugins::remove("spinner", false).unwrap();
         sync();
     }
+
+    #[test]
+    fn a_plugin_reads_its_threads_folders_only_as_asked_read_only_and_without_what_a_thread_leaves_out() {
+        let (_env, root) = paths::testenv::folders("jshost-thread-folders");
+        let decks = root.join("Acme decks");
+        for (f, t) in [("intro.md", "hello Acme"), ("Archive/old.md", "hello old"), ("notes/draft-1.md", "hello draft"), (".private/key.md", "hello key"), ("img.png", "png")] {
+            std::fs::create_dir_all(decks.join(f).parent().unwrap()).unwrap();
+            std::fs::write(decks.join(f), t).unwrap();
+        }
+        let other = root.join("Other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("x.md"), "hello other").unwrap();
+        let t = crate::projects::create("Acme decks", None, None).unwrap();
+        crate::projects::update(&t.id, |p| {
+            p.sources.push(crate::projects::Source { kind: "folder".into(), id: decks.display().to_string(), name: None, exclude: vec!["Archive/".into(), "*draft*".into()], subject: vec![] });
+            Ok(())
+        })
+        .unwrap();
+        let mk = root.join("market");
+        let main = r#"
+            export function apply(ctx) {
+              const t = (f) => async (a) => { try { return await f(a) } catch (e) { return { error: String(e.message || e) } } }
+              ctx.command('threads', t(() => ctx.echo.read('threads')))
+              ctx.command('read', t((a) => ctx.fs.read(a.root, a.path)))
+              ctx.command('many', t((a) => ctx.fs.readMany(a.root, a.paths)))
+              ctx.command('list', t((a) => ctx.fs.list(a.root, a.path || '')))
+              ctx.command('stat', t((a) => ctx.fs.stat(a.root, a.path)))
+              ctx.command('walk', t((a) => ctx.fs.walk(a.root, {})))
+              ctx.command('search', t((a) => ctx.fs.search(a.root, 'hello')))
+              ctx.command('write', t((a) => ctx.fs.write(a.root, 'new.md', 'x')))
+            }"#;
+        let mut list = vec![];
+        for (id, reads) in [("decks", json!(["threads", "thread_folders"])), ("plain", json!(["threads"]))] {
+            let d = mk.join("plugins").join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("echo-plugin.json"), json!({"id": id, "name": id, "version": "0.1.0", "main": "main.js", "uses": {"echo": {"read": reads}}}).to_string()).unwrap();
+            std::fs::write(d.join("main.js"), main).unwrap();
+            list.push(json!({"id": id, "source": format!("./plugins/{id}")}));
+        }
+        std::fs::write(mk.join("echo-marketplace.json"), json!({"name": "t", "plugins": list}).to_string()).unwrap();
+        let name = plugins::market_add(mk.to_str().unwrap(), Some("t")).unwrap();
+        plugins::refresh(&name).unwrap();
+        for id in ["decks", "plain"] {
+            let agreed = plugins::review(id, Some(&name)).unwrap().uses;
+            plugins::install(id, Some(&name), &agreed).unwrap();
+        }
+        sync();
+        let run = |id: &str, cmd: &str, a: Value| (0..50).find_map(|_| call(id, cmd, &a).ok().or_else(|| { std::thread::sleep(Duration::from_millis(50)); None })).unwrap();
+        let err = |v: &Value| v["error"].as_str().unwrap_or("").to_string();
+        // Its threads name their folders: the root `ctx.fs` reads them by, their name and what they leave out.
+        let rows = run("decks", "threads", json!({}));
+        let row = rows.as_array().unwrap().iter().find(|r| r["id"] == t.id.as_str()).unwrap().clone();
+        assert_eq!(row["folders"], json!([{"id": decks.display().to_string(), "name": "Acme decks", "exclude": ["Archive/", "*draft*"]}]));
+        let r = decks.display().to_string();
+        // Read without a pick; what the thread leaves out, and anything hidden, is kept from it.
+        assert_eq!(run("decks", "read", json!({"root": r, "path": "intro.md"})), "hello Acme");
+        for p in ["Archive/old.md", "notes/draft-1.md", ".private/key.md"] {
+            assert!(err(&run("decks", "read", json!({"root": r, "path": p}))).contains("left out"), "{p}");
+            assert_eq!(run("decks", "stat", json!({"root": r, "path": p})), Value::Null, "{p}: not there for it");
+        }
+        assert_eq!(run("decks", "many", json!({"root": r, "paths": ["intro.md", "Archive/old.md"]})), json!(["hello Acme", null]));
+        assert_eq!(run("decks", "stat", json!({"root": r, "path": "intro.md"}))["kind"], "file");
+        let mut walked: Vec<String> = run("decks", "walk", json!({"root": r})).as_array().unwrap().iter().map(|x| x["path"].as_str().unwrap().to_string()).collect();
+        walked.sort();
+        assert_eq!(walked, ["img.png", "intro.md"]);
+        let found: Vec<String> = run("decks", "search", json!({"root": r})).as_array().unwrap().iter().map(|x| x["path"].as_str().unwrap().to_string()).collect();
+        assert_eq!(found, ["intro.md"]);
+        let mut names: Vec<String> = run("decks", "list", json!({"root": r})).as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["img.png", "intro.md", "notes"], "no Archive, nothing hidden");
+        assert!(run("decks", "list", json!({"root": r, "path": "notes"})).as_array().unwrap().is_empty(), "its draft left out");
+        // Read only; and only its threads' folders.
+        assert!(run("decks", "write", json!({"root": r})).get("error").is_some());
+        assert!(!decks.join("new.md").exists());
+        assert!(err(&run("decks", "read", json!({"root": other.display().to_string(), "path": "x.md"}))).contains("nor one of your open threads' folders"));
+        // A plugin that didn't ask sees no folders and reads none.
+        let rows = run("plain", "threads", json!({}));
+        assert!(rows.as_array().unwrap().iter().all(|r| r.get("folders").is_none()), "{rows}");
+        assert!(run("plain", "read", json!({"root": r, "path": "intro.md"})).get("error").is_some());
+        // A closed thread's folder is read no more.
+        crate::projects::update(&t.id, |p| {
+            p.stage = crate::projects::Stage::Lost;
+            Ok(())
+        })
+        .unwrap();
+        assert!(run("decks", "read", json!({"root": r, "path": "intro.md"})).get("error").is_some(), "closed");
+        for id in ["decks", "plain"] {
+            plugins::remove(id, false).unwrap();
+        }
+        sync();
+    }
+
 }

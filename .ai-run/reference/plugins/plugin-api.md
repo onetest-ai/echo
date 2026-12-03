@@ -752,8 +752,8 @@ The one shape for every routine, whoever's it is: the user's (the Scheduler's ow
 ## Echo's data
 
 `ctx.echo.read(kind, arg)` for kinds in `uses.echo.read`: `clients`, `threads`, `people`, `dictionary`, `sources`,
-`source`, `calls`, `calendar`, `me`, `recording`; a `threads` row is `{id, name, client, stage, group, profile}` of an open thread (`group`:
-`pursuit`, `delivery`; `profile`: the id of the AI profile its jobs and sync run on, the one pinned to it, else the default's (a call runs on its own pin, which may differ); never more of the profile). `ctx.echo.dictionary.add(...)` under `uses.echo.write: ["dictionary"]`. Evidence:
+`source`, `calls`, `calendar`, `me`, `recording`, `thread_folders`; a `threads` row is `{id, name, client, stage, group, profile}` of an open thread (`group`:
+`pursuit`, `delivery`; `profile`: the id of the AI profile its jobs and sync run on, the one pinned to it, else the default's (a call runs on its own pin, which may differ); never more of the profile). With `thread_folders` also asked, each row has `folders`: `[{id, name, exclude}]`, the thread's folder sources as `echoctl project source --folder` added them — `id` the folder's path (the `root` `ctx.fs` reads it by), `name` the one given else the folder's own, `exclude` its globs; `thread_folders` itself is read through `ctx.fs` (§ Folders and files), `echo.read('thread_folders')` refuses. `ctx.echo.dictionary.add(...)` under `uses.echo.write: ["dictionary"]`. Evidence:
 `plugins::ECHO_READS`, `share::dictionary_add`
 
 | Read | Sheet ("Reads … in Echo") | Gives |
@@ -873,6 +873,19 @@ purpose, `<repo>/.claude/worktrees/x` or `~/.dotfiles` too; one granted by an ol
 ("… nothing in it is changed"). In a debug build
 `ECHOCTL_PICK_FOLDER=<dir>` answers the picker. Other apps' files: as
 named in `uses.files.read`, with `ctx.system.readFile(entry)`. Evidence: `app::choose_folder`, `grants::grant`, `plugins::app_file`
+
+**A thread's folders** (`uses.echo.read: ["thread_folders"]`, its own sheet line "Reads the files in your threads'
+folders, read only — never what a thread leaves out"): the folder sources of the user's open threads (§ Echo's data,
+`threads`' `folders`) are read as a picked folder is, with no pick and without `uses.folders` — `ctx.fs.read`,
+`readMany`, `list`, `stat`, `walk`, `search`, `snapshot` and the window's `/plugin/<id>/folder/<root>/<path>` images —
+by their `id` as `root`. Read only: `write`, `append`, `mkdir`, `move`, `remove`, `copyIn`, `ctx.git`, Claude runs
+and sessions, `system.reveal` and `claude.session`'s folders stay the picked ones. Kept from the plugin, by the path
+under the folder once links are followed: what the thread's `exclude` globs name (`*` within a name, `**` across
+folders, `?` one character; a glob without `/` names a name anywhere, one ending in `/` a folder) and anything hidden
+(a dot name at any depth, an Office lock file `~$…`), as Echo's Brain reads the folder — `read` refuses it ("… is left
+out of that thread's folder"), `stat` gives `null`, `list`, `walk`, `search` and `snapshot` leave it out; a folder in
+two open threads keeps out only what both leave out. A thread closed, its source removed, a folder hidden or holding
+Echo's own files: not read. Evidence: `grants::readable`, `grants::thread_folders`
 
 Hidden files and folders (a name starting with `.`) are read, never written — but for these, by their exact names
 (`.Claude` is not `.claude`; a link or a Windows short name checked as what it reaches), which `ctx.fs.write`,

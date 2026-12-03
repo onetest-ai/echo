@@ -112,6 +112,10 @@
     {
       "id": "speech-demo",
       "source": "./plugins/speech-demo"
+    },
+    {
+      "id": "folders-demo",
+      "source": "./plugins/folders-demo"
     }
   ]
 }

@@ -125,6 +125,86 @@ pub fn resolve(id: &str, root: &str, rel: &str) -> Result<PathBuf> {
     inside(&root, rel)
 }
 
+/// Whether plugin `id`, on, asked to read the folders of the user's threads (`uses.echo.read: ["thread_folders"]`).
+pub fn reads_thread_folders(id: &str) -> bool {
+    crate::plugins::enabled().into_iter().find(|p| p.id == id).and_then(|p| crate::plugins::read_manifest(&crate::plugins::plugin_dir(&p)).ok()).is_some_and(|m| {
+        m.uses.get("echo").and_then(|e| e["read"].as_array()).is_some_and(|a| a.iter().any(|k| k.as_str() == Some("thread_folders")))
+    })
+}
+
+/// The folders of the user's open threads plugin `id` may read under `thread_folders`: each folder source's real path
+/// with what it leaves out (its globs) — never one hidden or holding Echo's own files, which `grant` refuses too.
+pub fn thread_folders(id: &str) -> Vec<(PathBuf, Vec<String>)> {
+    if !reads_thread_folders(id) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for p in crate::projects::list().into_iter().filter(|p| !p.stage.closed()) {
+        for s in p.sources.iter().filter(|s| s.kind == "folder") {
+            let Ok(dir) = dunce::canonicalize(&s.id) else { continue };
+            if dir.is_dir() && hidden_in(&dir).is_none() && !holds_echo(&dir) {
+                out.push((dir, s.exclude.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// A folder plugin `id` may read: one the user gave it (everything in it), or a folder of the user's threads under
+/// `thread_folders` — read only, and without what the thread leaves out (`left_out`: each thread's globs that hold it;
+/// a path is kept out only when every one of them leaves it out) nor anything hidden, as the Brain reads it.
+pub struct Readable {
+    pub root: PathBuf,
+    left_out: Option<Vec<Vec<String>>>,
+}
+
+impl Readable {
+    /// Whether `rel` (a path under the root, `/`-separated; a folder or a file) is kept from the plugin.
+    pub fn skips(&self, rel: &str) -> bool {
+        let rel = rel.trim_matches('/');
+        !rel.is_empty()
+            && self.left_out.as_ref().is_some_and(|lists| lists.iter().all(|ex| left_out(rel, ex) || left_out(&format!("{rel}/"), ex)))
+    }
+}
+
+/// What a thread's folder leaves out, as the Brain reads it (`intake::files::skip_reason`): anything hidden, and what
+/// its globs name. Without the Brain's reader in this build, all of it: nothing of a thread's folder is read.
+fn left_out(rel: &str, globs: &[String]) -> bool {
+    #[cfg(feature = "intake")]
+    return crate::intake::files::skip_reason(rel, globs).is_some();
+    #[cfg(not(feature = "intake"))]
+    {
+        let _ = (rel, globs);
+        true
+    }
+}
+
+/// `root` as a folder plugin `id` may read (see `Readable`).
+pub fn readable_root(id: &str, root: &str) -> Result<Readable> {
+    let real = dunce::canonicalize(root).map_err(|_| anyhow!("{root} isn't one of this plugin's folders"))?;
+    if folders(id).contains(&real) {
+        return Ok(Readable { root: real, left_out: None });
+    }
+    let lists: Vec<Vec<String>> = thread_folders(id).into_iter().filter(|(d, _)| *d == real).map(|(_, ex)| ex).collect();
+    if lists.is_empty() {
+        bail!("{} isn't one of the folders you gave this plugin{}", real.display(), if reads_thread_folders(id) { " nor one of your open threads' folders" } else { "" });
+    }
+    Ok(Readable { root: real, left_out: Some(lists) })
+}
+
+/// A file or folder plugin `id` may read: `root` (see `Readable`) joined with `rel`, inside it once links are followed,
+/// and not one its thread leaves out — checked by its real path, so a link inside the folder doesn't reach around it.
+pub fn readable(id: &str, root: &str, rel: &str) -> Result<PathBuf> {
+    let r = readable_root(id, root)?;
+    let p = inside(&r.root, rel)?;
+    let real = dunce::canonicalize(&p).unwrap_or_else(|_| p.clone());
+    let under = real.strip_prefix(&r.root).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+    if r.skips(&under) || r.skips(rel) {
+        bail!("“{rel}” is left out of that thread's folder");
+    }
+    Ok(p)
+}
+
 /// A file plugin `id` may write in one of its granted folders (`uses.folders.write`): the checks of `resolve`, and
 /// never a link itself — the deepest folder of it that exists already is, once links are followed, inside the root.
 /// What exists of it by its real names (a link inside the root followed, an 8.3 alias like `OBSIDI~1` as its long

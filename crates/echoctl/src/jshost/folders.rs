@@ -297,9 +297,14 @@ fn secs(m: &std::fs::Metadata) -> u64 {
 /// is there. The last name is never followed: a link is a link, its `real` the place it leads to — relative to the
 /// root, and only when that is inside it. Nothing outside the root is ever named.
 pub(super) fn stat(id: &str, root: &str, rel: &str, opts: &Value) -> Result<Value> {
-    uses(id, "folders")?;
-    let root = crate::grants::resolve(id, root, "")?;
+    super::reads_folders(id)?;
+    let r = crate::grants::readable_root(id, root)?;
+    let root = r.root.clone();
     let p = crate::grants::plain(&root, rel.trim_end_matches('/'))?;
+    // What its thread leaves out isn't there for the plugin.
+    if r.skips(&p.to_string_lossy().replace('\\', "/")) {
+        return Ok(Value::Null);
+    }
     let full = match (p.parent(), p.file_name()) {
         // Its folder by its real names (a link inside the root followed, never one out of it).
         (Some(up), Some(name)) => crate::grants::inside(&root, &up.to_string_lossy())?.join(name),
@@ -307,6 +312,9 @@ pub(super) fn stat(id: &str, root: &str, rel: &str, opts: &Value) -> Result<Valu
     };
     let Ok(m) = std::fs::symlink_metadata(&full) else { return Ok(Value::Null) };
     let real = dunce::canonicalize(&full).ok().filter(|r| r.starts_with(&root)).map(|r| rel_of(&root, &r));
+    if real.as_deref().is_some_and(|x| r.skips(x)) {
+        return Ok(Value::Null);
+    }
     let t = m.file_type();
     let kind = if t.is_symlink() {
         "link"
@@ -359,15 +367,15 @@ fn walk_files(root: &Path, base: &Path, hidden: bool, skip: &dyn Fn(&str) -> boo
     }
 }
 
-/// The root (canonical, granted) and the folder of it a walk starts from (`path`).
-fn walk_base(id: &str, root: &str, o: &Value) -> Result<(PathBuf, PathBuf)> {
-    uses(id, "folders")?;
-    let root = crate::grants::resolve(id, root, "")?;
+/// The folder a plugin may read (`grants::Readable`: its root canonical) and the folder of it a walk starts from (`path`).
+fn walk_base(id: &str, root: &str, o: &Value) -> Result<(crate::grants::Readable, PathBuf)> {
+    super::reads_folders(id)?;
+    let r = crate::grants::readable_root(id, root)?;
     let base = match o["path"].as_str().filter(|p| !p.is_empty()) {
-        Some(rel) => crate::grants::resolve(id, &root.display().to_string(), rel)?,
-        None => root.clone(),
+        Some(rel) => crate::grants::readable(id, &r.root.display().to_string(), rel)?,
+        None => r.root.clone(),
     };
-    Ok((root, base))
+    Ok((r, base))
 }
 
 fn exts(o: &Value) -> Vec<String> {
@@ -380,8 +388,8 @@ fn has_ext(p: &Path, exts: &[String]) -> bool {
 
 /// `ctx.fs.walk(root, {path, ext, hidden, max, sha})`: [{path, size, mtime, sha?}].
 pub(super) fn walk(id: &str, root: &str, o: &Value) -> Result<Value> {
-    let (root, base) = walk_base(id, root, o)?;
-    Ok(walk_rows(&root, &base, o))
+    let (r, base) = walk_base(id, root, o)?;
+    Ok(walk_rows(&r.root, &base, o, &|rel| r.skips(rel)))
 }
 
 /// `ctx.store.walk(path, {ext, hidden, max, sha})`: as `ctx.fs.walk`, in the plugin's own store (`path` a folder in it,
@@ -395,15 +403,15 @@ pub(super) fn store_walk(id: &str, path: &str, o: &Value) -> Result<Value> {
     if !base.is_dir() || !base.starts_with(&root) {
         return Ok(json!([]));
     }
-    Ok(walk_rows(&root, &base, o))
+    Ok(walk_rows(&root, &base, o, &|_| false))
 }
 
-/// The files under `base` (inside the canonical `root`) as `ctx.fs.walk` gives them.
-fn walk_rows(root: &Path, base: &Path, o: &Value) -> Value {
+/// The files under `base` (inside the canonical `root`) as `ctx.fs.walk` gives them, but what `skip` names.
+fn walk_rows(root: &Path, base: &Path, o: &Value, skip: &dyn Fn(&str) -> bool) -> Value {
     let max = o["max"].as_u64().filter(|m| *m > 0).unwrap_or(20_000).min(100_000) as usize;
     let (exts, sha) = (exts(o), o["sha"] == true);
     let mut out = vec![];
-    walk_files(root, base, o["hidden"] == true, &|_| false, &mut |rel, p, m| {
+    walk_files(root, base, o["hidden"] == true, skip, &mut |rel, p, m| {
         if has_ext(p, &exts) {
             let mut row = json!({"path": rel, "size": m.len(), "mtime": secs(m)});
             if sha && m.len() <= SHA_MAX {
@@ -420,7 +428,8 @@ fn walk_rows(root: &Path, base: &Path, o: &Value) -> Value {
 /// (no pattern), [{path, line, text}] — 200 by default, 1,000 at most; 4 MB read of a file, its line's text cut at 300
 /// characters.
 pub(super) fn search(id: &str, root: &str, query: &str, o: &Value) -> Result<Value> {
-    let (root, base) = walk_base(id, root, o)?;
+    let (r, base) = walk_base(id, root, o)?;
+    let root = r.root.clone();
     if query.is_empty() || query.chars().count() > 1000 {
         bail!("ctx.fs.search looks for 1 to 1,000 characters");
     }
@@ -429,7 +438,7 @@ pub(super) fn search(id: &str, root: &str, query: &str, o: &Value) -> Result<Val
     let max = o["max"].as_u64().filter(|m| *m > 0).unwrap_or(200).min(SEARCH_MAX) as usize;
     let exts = exts(o);
     let (mut out, mut seen) = (vec![], 0usize);
-    walk_files(&root, &base, o["hidden"] == true, &|_| false, &mut |rel, p, _| {
+    walk_files(&root, &base, o["hidden"] == true, &|rel| r.skips(rel), &mut |rel, p, _| {
         if !has_ext(p, &exts) {
             return true;
         }
@@ -523,7 +532,8 @@ fn copy_file(from: &Path, to: &Path) -> Result<Copied> {
 /// can't be read, is left out and counted. One made at a time, 3 kept and 2 GB in all a plugin.
 /// → {path (in the store), files, bytes, skipped, why: {large, unreadable}}. `ctx.store.remove(path)` removes it.
 pub(super) fn snapshot(id: &str, root: &str, o: &Value) -> Result<Value> {
-    let (root, base) = walk_base(id, root, &json!({}))?;
+    let (r, base) = walk_base(id, root, &json!({}))?;
+    let root = r.root.clone();
     let asked = match &o["exclude"] {
         Value::Null => &[][..],
         Value::Array(a) => a.as_slice(),
@@ -540,7 +550,7 @@ pub(super) fn snapshot(id: &str, root: &str, o: &Value) -> Result<Value> {
     }
     let skip = |rel: &str| {
         let rel = rel.to_lowercase();
-        tool_folder(&rel) || exclude.iter().any(|e| rel == *e || rel.strip_prefix(e.as_str()).is_some_and(|r| r.starts_with('/')))
+        r.skips(&rel) || tool_folder(&rel) || exclude.iter().any(|e| rel == *e || rel.strip_prefix(e.as_str()).is_some_and(|r| r.starts_with('/')))
     };
     let (_making, room) = snapshot_room(id)?;
     let most_files = o["maxFiles"].as_u64().filter(|m| *m > 0).unwrap_or(SNAP_FILES).min(SNAP_FILES);

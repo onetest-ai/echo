@@ -72,21 +72,30 @@ fn image_kind(rel: &str) -> Option<&'static str> {
 }
 
 /// `/plugin/<id>/folder/<root>/<path>`: an image in one of the folders the user gave the plugin (`<root>` as
-/// `ctx.fs.folders()` names it), for an `<img>` of its window half — the plugin asking for `uses.folders`, images only,
-/// 10 MB at most, resolved by `grants::resolve` (inside the folder once links are followed).
+/// `ctx.fs.folders()` names it) or, under `thread_folders`, of the user's open threads' folders (as their `folders`
+/// name them), for an `<img>` of its window half — images only, 10 MB at most, resolved by `grants::readable` (inside
+/// the folder once links are followed, never what its thread leaves out).
 fn folder_image(p: &crate::plugins::Installed, rest: &str) -> Response<Cow<'static, [u8]>> {
     let read = || -> anyhow::Result<(&'static str, Vec<u8>)> {
         let m = crate::plugins::read_manifest(&crate::plugins::plugin_dir(p))?;
-        anyhow::ensure!(m.uses.get("folders").is_some(), "it didn't ask for folders");
-        // The longest granted folder the request starts with, then the path inside it.
+        let threads = crate::grants::reads_thread_folders(&p.id);
+        anyhow::ensure!(m.uses.get("folders").is_some() || threads, "it didn't ask for folders");
+        // The longest readable folder the request starts with (as given: its real path, or a thread's as typed), then
+        // the path inside it.
+        let thread_roots: Vec<String> = if threads {
+            crate::projects::list().into_iter().filter(|t| !t.stage.closed()).flat_map(|t| t.sources).filter(|s| s.kind == "folder").map(|s| s.id).collect()
+        } else {
+            vec![]
+        };
         let (root, rel) = crate::grants::folders(&p.id)
             .into_iter()
             .map(|f| f.display().to_string())
+            .chain(thread_roots)
             .filter_map(|f| rest.strip_prefix(&f).and_then(|r| r.strip_prefix(['/', '\\'])).map(|r| (f.clone(), r.to_string())))
             .max_by_key(|(f, _)| f.len())
             .ok_or_else(|| anyhow::anyhow!("not one of its folders"))?;
         let kind = image_kind(&rel).ok_or_else(|| anyhow::anyhow!("not an image"))?;
-        let file = crate::grants::resolve(&p.id, &root, &rel)?;
+        let file = crate::grants::readable(&p.id, &root, &rel)?;
         // Never waiting on a FIFO or device put in the folder.
         let f = crate::grants::open_regular(&file)?;
         anyhow::ensure!(f.metadata()?.len() <= 10 << 20, "not an image of 10 MB at most");
