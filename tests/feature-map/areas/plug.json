@@ -1064,6 +1064,15 @@
    "axes": [
     "plugin.uses"
    ]
+  },
+  {
+   "id": "F-PLUG-161",
+   "feature": "A plugin knows the app it runs in: `ctx.host` is `{name: 'Echo', version}` (Echo's version), read-only, in its host half and its window half",
+   "priority": "low",
+   "check": "agent",
+   "axes": [
+    "plugin.uses"
+   ]
   }
  ]
 }

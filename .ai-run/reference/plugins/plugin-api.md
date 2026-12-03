@@ -111,6 +111,10 @@ file of a skill folder that has one asks again. Evidence: `plugins::scripts::des
   Evidence: `jshost::load`
 - It is one file with no `import` of other files (the client half may import its own modules).
   Evidence: `window::plugins::plugin_file`
+- `ctx.host`, in both halves: the app the plugin runs in, `{name: 'Echo', version}` (Echo's version, e.g. `"0.10.11"`;
+  in the window half `''` until the window has read it), frozen. Use it only for the plugin's own wording ("New in
+  Echo"), never to switch behaviour on: what a plugin may do is what its `uses` grant, in any app.
+  Evidence: `jshost::PRELUDE`, `pluginCtx`
 - `ctx.command(name, fn)`: `fn` takes JSON arguments and, second, `{files}` (the handles its caller passed: its window
   half's `ctx.call(…, {files})`, `echoctl plugin call … --file`; `[]` otherwise, § Folders and files), may be `async`,
   returns JSON and throws an `Error` to fail. A
@@ -1259,7 +1263,7 @@ Evidence: `jshost::work::check_rows`
 
 ## Client half
 
-- The client half exports `apply(ctx)`; its `ctx`: `call(command, args, {files})` (the host half's commands; `files`:
+- The client half exports `apply(ctx)`; its `ctx`: `host` (§ Host half), `call(command, args, {files})` (the host half's commands; `files`:
   handles it was given, passed to the command as its own; sent as `POST /api/plugin/<id>/call/<command>` with
   `{args, files}` as its JSON body, 4 MB at most — more is refused, "too much for one plugin call: 4 MB at most"; any
   other method is refused; the plugin installed and on), `onFileDrop(fn)` (macOS: files dropped on the window while its

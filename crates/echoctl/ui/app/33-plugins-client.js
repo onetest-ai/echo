@@ -123,6 +123,8 @@ function pluginCtx(id) {
   const gone = () => Plugins.owned[id] !== owned
   return {
     id,
+    /** The app it runs in, {name: 'Echo', version}, read-only: for the plugin's own wording, never to switch behaviour. */
+    host: Object.freeze({ name: 'Echo', get version() { return String((S.state || {}).version || '') } }),
     /** A document listener that goes when the plugin is switched off, updated or removed. */
     listen: (type, fn, opts) => { document.addEventListener(type, fn, opts); owned.listeners.push([type, fn, opts]) },
     /** The same for a window listener (resize, focus, message). */

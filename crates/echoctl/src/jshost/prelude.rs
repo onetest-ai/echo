@@ -63,6 +63,8 @@ pub(super) const PRELUDE: &str = r#"
     id: call('id'),
     /** True in a terminal (`echoctl plugin call`): a command runs and the process ends — skip start-up work there. */
     terminal: call('terminal'),
+    /** The app it runs in, {name: 'Echo', version}, read-only: for the plugin's own wording, never to switch behaviour. */
+    host: Object.freeze(call('host')),
     log: (...a) => call('log', ['info', a.map(String).join(' ')]),
     command: (name, fn) => { commands[name] = fn },
     /** Offer this plugin to other plugins and Claude in Echo (what it is for: its manifest's `agent.summary`, else
