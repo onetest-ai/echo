@@ -1607,10 +1607,10 @@
         },
         "review": [
           {
-            "says": "Same work as Prepare the training deck?",
+            "says": "Same work?",
             "buttons": [
-              "Yes",
-              "No"
+              "Merge",
+              "Keep both"
             ]
           },
           {

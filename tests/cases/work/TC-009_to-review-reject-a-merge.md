@@ -1,6 +1,6 @@
 ---
 id: TC-009
-title: To review: No turns a suggestion down and both items stay
+title: To review: Keep both turns a suggested merge down and both items stay
 priority: high
 type: functional
 requirements: [F-WORK-08]
@@ -11,7 +11,7 @@ tags: [work, review, suggestions]
 auto: [tests/auto/specs/S-06.spec.mjs]
 ---
 
-# TC-009: To review: No turns a suggestion down and both items stay
+# TC-009: To review: Keep both turns a suggested merge down and both items stay
 
 **Module:** Work | **Priority:** High | **Type:** Functional
 
@@ -31,8 +31,8 @@ auto: [tests/auto/specs/S-06.spec.mjs]
 
 | # | Action | Expected Result |
 |---|--------|----------------|
-| 1 | Navigate to `{{base_url}}/#project/acme-rollout/work` | A "To review" banner "Same work as Answer the security questionnaire?" with "Yes" and "No" |
-| 2 | Click "No". Wait up to 3 s after an action for the window to redraw before reading. | The banner is gone; the board still shows the card "Answer the security questionnaire by Friday" beside T002 |
+| 1 | Navigate to `{{base_url}}/#project/acme-rollout/work` | Under "To review" a row "Same work?": "New" with "Answer the security questionnaire by Friday" ("by Friday" highlighted), "Already open" with "Answer the security questionnaire"; buttons "Merge" and "Keep both" |
+| 2 | Click "Keep both". Wait up to 3 s after an action for the window to redraw before reading. | The banner is gone; the board still shows the card "Answer the security questionnaire by Friday" beside T002 |
 
 ## Expected Final State
 Both tasks stay; there is nothing to review.

@@ -359,15 +359,33 @@ pub fn apply(project: &str, evid: &str, proposals: &[Value]) -> Result<Value> {
     // Words that say what the work is (not "the", "with", "for"…), and pairs offered once.
     const STOP: [&str; 16] = ["the", "and", "for", "with", "from", "into", "onto", "this", "that", "their", "them", "our", "your", "about", "over", "via"];
     let key_words = |t: &str| -> BTreeSet<String> { words(t).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect() };
+    // The numbers in a title ("SOW 2", "T501", "Q3"), however short: two titles that each have one the other lacks name
+    // different things, whatever else they share (#909). A day beside a month ("by 12 Nov", "Nov 14th") is a date, not
+    // a name: a due moved between a mail and a call is still the same work.
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let numbers = |t: &str| -> BTreeSet<String> {
+        let w: Vec<String> = norm(t).split_whitespace().map(|w| w.trim_matches('\'').to_owned()).collect();
+        let month = |i: Option<&String>| i.is_some_and(|x| x.len() >= 3 && MONTHS.iter().any(|m| x.starts_with(m)));
+        (0..w.len())
+            .filter(|&i| w[i].chars().any(|c| c.is_ascii_digit()))
+            .filter(|&i| !(w[i].len() <= 4 && (month(i.checked_sub(1).and_then(|j| w.get(j))) || month(w.get(i + 1)))))
+            .map(|i| w[i].clone())
+            .collect()
+    };
     let mut pairs: BTreeSet<(String, String)> = BTreeSet::new();
     for e in out.iter().filter(|e| e["type"] == "create" && (e["kind"] == "story" || e["kind"] == "task")) {
         let (id, kind) = (e["id"].as_str().unwrap_or(""), e["kind"].as_str().unwrap_or(""));
         let mine = key_words(e["fields"]["title"].as_str().unwrap_or(""));
+        let my_numbers = numbers(e["fields"]["title"].as_str().unwrap_or(""));
         if mine.len() < 2 {
             continue;
         }
         // Most of both titles in common (shared over all their words), at least two words of it.
         let best = n.values().filter(|x| x.kind == kind && x.id != id && !closed(&x.state)).filter_map(|x| {
+            let their_numbers = numbers(&x.title);
+            if !my_numbers.is_subset(&their_numbers) && !their_numbers.is_subset(&my_numbers) {
+                return None;
+            }
             let theirs = key_words(&x.title);
             let shared = mine.intersection(&theirs).count();
             let ratio = shared as f64 / mine.union(&theirs).count().max(1) as f64;
@@ -381,7 +399,7 @@ pub fn apply(project: &str, evid: &str, proposals: &[Value]) -> Result<Value> {
             let mid = mid_of(&["same", evid, id, &x.id]);
             if seen.insert(mid.clone()) {
                 same.push(json!({"type": "agent", "op": "suggest_merge", "node": id, "into": x.id, "by": "agent", "evidence": evid, "date": date, "mid": mid,
-                                 "note": format!("Same as {} “{}”? Their titles share most words (Echo's check, no model).", x.id, x.title)}));
+                                 "note": "Their titles share most words (Echo's check, no model)."}));
             }
         }
     }

@@ -36,6 +36,11 @@ export class WorkPage extends AppPage {
     this.columnHeads = this.main.getByRole('group').filter({ has: page.getByRole('button', { name: 'Column options' }) })
     this.yes = this.main.getByRole('button', { name: 'Yes', exact: true })
     this.no = this.main.getByRole('button', { name: 'No', exact: true })
+    // To review's pair offered as the same work: its row, the words that differ, its two buttons.
+    this.samePair = this.main.getByRole('group', { name: 'To review' }).filter({ hasText: 'Same work?' })
+    this.differs = this.samePair.locator('mark')
+    this.merge = this.main.getByRole('button', { name: 'Merge', exact: true })
+    this.keepBoth = this.main.getByRole('button', { name: 'Keep both', exact: true })
   }
 
   /** The sync line of the work bar, as it reads ("Synced 11:10 · 3 to review"). */

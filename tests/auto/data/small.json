@@ -282,7 +282,7 @@
         "quote": "I'll send the SSO checklist this afternoon."
       }
     ],
-    "mergeBanner": "Same work as Send Acme the SSO checklist? Send Acme the SSO checklist today — Same as T001 “Send Acme the SSO checklist”? Their titles share most words (Echo's check, no model).",
+    "mergeDiffers": "today",
     "reject": [
       {
         "op": "create",
@@ -294,7 +294,7 @@
         "quote": "Omar will answer the security questionnaire by Friday."
       }
     ],
-    "rejectBanner": "Same work as Answer the security questionnaire?"
+    "rejectDiffers": "by Friday"
   },
   "account": "Claude Code (as configured)",
   "diagrams": {

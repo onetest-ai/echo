@@ -119,6 +119,11 @@
 .wk-review > .wk-rv { padding: 6px 10px; border: 0; border-top: 1px solid color-mix(in srgb, var(--warn) 16%, transparent); border-radius: 0; background: none; }
 .wk-rv-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wk-rv .btn { height: 24px; }
+/* A pair offered as the same work (#909): the question, then the new item and the open one, a line each. */
+.wk-rv-pair .wk-rv-q { display: flex; flex-direction: column; gap: 2px; }
+.wk-rv-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wk-rv-tag { display: inline-block; min-width: 150px; color: var(--text-2); font-size: 11.5px; }
+.wk-diff { background: color-mix(in srgb, var(--warn) 22%, transparent); color: inherit; border-radius: 3px; padding: 0 2px; }
 .wk-board { display: grid; grid-template-columns: repeat(5, minmax(170px, 1fr)); gap: 10px; align-items: start; overflow-x: auto; }
 .wk-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .wk-col-h { font-size: 12px; font-weight: 600; padding: 2px 2px 4px; }
