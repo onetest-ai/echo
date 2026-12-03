@@ -125,6 +125,108 @@ pub fn resolve(id: &str, root: &str, rel: &str) -> Result<PathBuf> {
     inside(&root, rel)
 }
 
+/// Whether plugin `id`, on, asked to read the folders of the user's threads (`uses.echo.read: ["thread_folders"]`).
+pub fn reads_thread_folders(id: &str) -> bool {
+    crate::plugins::enabled().into_iter().find(|p| p.id == id).and_then(|p| crate::plugins::read_manifest(&crate::plugins::plugin_dir(&p)).ok()).is_some_and(|m| {
+        m.uses.get("echo").and_then(|e| e["read"].as_array()).is_some_and(|a| a.iter().any(|k| k.as_str() == Some("thread_folders")))
+    })
+}
+
+/// The folders of the user's open threads plugin `id` may read under `thread_folders`: each folder source's real path
+/// with what it leaves out (its globs) — never one hidden or holding Echo's own files, which `grant` refuses too, nor
+/// Echo's data folder, a folder in it or one holding it.
+pub fn thread_folders(id: &str) -> Vec<(PathBuf, Vec<String>)> {
+    if !reads_thread_folders(id) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for p in crate::projects::list().into_iter().filter(|p| !p.stage.closed()) {
+        for s in p.sources.iter().filter(|s| s.kind == "folder") {
+            let Ok(dir) = dunce::canonicalize(&s.id) else { continue };
+            // Never Echo's data folder or a folder in it (its calls, threads, transcripts): those are read through
+            // `echo.read`, each kind as the sheet names it.
+            let data = dunce::canonicalize(paths::home()).unwrap_or_else(|_| paths::home());
+            if dir.is_dir() && hidden_in(&dir).is_none() && !holds_echo(&dir) && !dir.starts_with(&data) && !data.starts_with(&dir) {
+                out.push((dir, s.exclude.clone()));
+            }
+        }
+    }
+    out
+}
+
+/// A folder plugin `id` may read: one the user gave it (everything in it), or a folder of the user's threads under
+/// `thread_folders` — read only, and without what the thread leaves out (`left_out`: each thread's globs that hold it;
+/// a path is kept out only when every one of them leaves it out) nor anything hidden, as the Brain reads it.
+pub struct Readable {
+    pub root: PathBuf,
+    left_out: Option<Vec<Vec<String>>>,
+}
+
+impl Readable {
+    /// Whether `rel` (a path under the root, `/`-separated; a folder or a file) is kept from the plugin: it, or a folder
+    /// it is in, is left out — as the Brain never enters a folder its globs leave out (`HR/*` keeps out `HR/2026/x`).
+    pub fn skips(&self, rel: &str) -> bool {
+        let rel = rel.trim_matches('/');
+        let Some(lists) = self.left_out.as_ref().filter(|_| !rel.is_empty()) else { return false };
+        let parts: Vec<&str> = rel.split('/').collect();
+        lists.iter().all(|ex| {
+            // Each folder on the way as the Brain asks of it ("<folder>/x"), then the path itself, file or folder.
+            (1..parts.len()).any(|i| left_out(&format!("{}/x", parts[..i].join("/")), ex)) || left_out(rel, ex) || left_out(&format!("{rel}/x"), ex)
+        })
+    }
+
+    /// `rel` inside the root once links are followed, refused when it is kept from the plugin — by its real path, so a
+    /// link inside the folder, another spelling or case of a name doesn't reach around what the thread leaves out.
+    pub fn file(&self, rel: &str) -> Result<PathBuf> {
+        let p = inside(&self.root, rel)?;
+        if self.left_out.is_some() && self.skips(&self.under(&p)) {
+            bail!("“{rel}” is left out of that thread's folder");
+        }
+        Ok(p)
+    }
+
+    /// `p`'s path under the root, `/`-separated: its real one where it exists (its folder's real one and its name else).
+    pub fn under(&self, p: &Path) -> String {
+        let real = dunce::canonicalize(p)
+            .ok()
+            .or_else(|| Some(dunce::canonicalize(p.parent()?).ok()?.join(p.file_name()?)))
+            .unwrap_or_else(|| p.to_path_buf());
+        real.strip_prefix(&self.root).map(|x| x.to_string_lossy().replace('\\', "/")).unwrap_or_default()
+    }
+}
+
+/// What a thread's folder leaves out, as the Brain reads it (`intake::files::skip_reason`): anything hidden, and what
+/// its globs name — here in any case, Cyrillic too (the Brain's own match folds only Latin letters), so a name spelt in
+/// another case on a disk that ignores case is left out as well. Without the Brain's reader in this build, all of it:
+/// nothing of a thread's folder is read.
+fn left_out(rel: &str, globs: &[String]) -> bool {
+    #[cfg(feature = "intake")]
+    return crate::intake::files::skip_reason(&rel.to_lowercase(), &globs.iter().map(|g| g.to_lowercase()).collect::<Vec<_>>()).is_some();
+    #[cfg(not(feature = "intake"))]
+    {
+        let _ = (rel, globs);
+        true
+    }
+}
+
+/// `root` as a folder plugin `id` may read (see `Readable`).
+pub fn readable_root(id: &str, root: &str) -> Result<Readable> {
+    let real = dunce::canonicalize(root).map_err(|_| anyhow!("{root} isn't one of this plugin's folders"))?;
+    if folders(id).contains(&real) {
+        return Ok(Readable { root: real, left_out: None });
+    }
+    let lists: Vec<Vec<String>> = thread_folders(id).into_iter().filter(|(d, _)| *d == real).map(|(_, ex)| ex).collect();
+    if lists.is_empty() {
+        bail!("{} isn't one of the folders you gave this plugin{}", real.display(), if reads_thread_folders(id) { " nor one of your open threads' folders" } else { "" });
+    }
+    Ok(Readable { root: real, left_out: Some(lists) })
+}
+
+/// A file or folder plugin `id` may read: `root` (see `Readable`) joined with `rel` (`Readable::file`).
+pub fn readable(id: &str, root: &str, rel: &str) -> Result<PathBuf> {
+    readable_root(id, root)?.file(rel)
+}
+
 /// A file plugin `id` may write in one of its granted folders (`uses.folders.write`): the checks of `resolve`, and
 /// never a link itself — the deepest folder of it that exists already is, once links are followed, inside the root.
 /// What exists of it by its real names (a link inside the root followed, an 8.3 alias like `OBSIDI~1` as its long

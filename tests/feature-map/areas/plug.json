@@ -1073,6 +1073,24 @@
    "axes": [
     "plugin.uses"
    ]
+  },
+  {
+   "id": "F-PLUG-162",
+   "feature": "A plugin may ask to read the folders of the user's threads (`uses.echo.read: [\"thread_folders\"]`): its sheet says so in a line of its own, read only, never what a thread leaves out; each open thread on `echo.read('threads')` then names its folder sources, `folders: [{id, name, exclude}]` (none without the ask)",
+   "priority": "high",
+   "check": "agent",
+   "axes": [
+    "plugin.uses"
+   ]
+  },
+  {
+   "id": "F-PLUG-163",
+   "feature": "Under `thread_folders` a plugin reads an open thread's folder without picking it — `ctx.fs.read`, `readMany`, `list`, `stat`, `walk`, `search`, `snapshot` and the window's folder image route — read only (no write, git or run there), never what the thread's excludes name nor anything hidden, nor a folder no open thread has",
+   "priority": "high",
+   "check": "agent",
+   "axes": [
+    "plugin.uses"
+   ]
   }
  ]
 }

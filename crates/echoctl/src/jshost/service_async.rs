@@ -167,15 +167,16 @@ pub(super) fn service_async(id: &str, op: &str, arg: &Value) -> Result<Value> {
         "handles.text" => files::text(id, &arg[0], &arg[1]),
         "fs.copy_in" => files::copy_in(id, &arg[0], arg[1].as_str().unwrap_or(""), arg[2].as_str().unwrap_or(""), arg[3]["createNew"].as_bool().unwrap_or(true)),
         "fs.read_many" => {
-            uses(id, "folders")?;
-            let root = arg[0].as_str().unwrap_or("").to_string();
+            reads_folders(id)?;
+            // The folder resolved once, each path checked in it.
+            let r = crate::grants::readable_root(id, arg[0].as_str().unwrap_or(""))?;
             let max = arg[2].as_u64().filter(|m| *m > 0).unwrap_or(1 << 20).min(4 << 20);
             let strict = arg[3].as_bool() == Some(true);
             let mut out = vec![];
             for rel in arg[1].as_array().into_iter().flatten().take(5000) {
                 let rel = rel.as_str().unwrap_or("");
                 // A file it can't read — with `strict` one that isn't UTF-8 too — is `null`.
-                let text = crate::grants::resolve(id, &root, rel).ok().and_then(|f| folders::read_text(&f, rel, max, strict).ok());
+                let text = r.file(rel).ok().and_then(|f| folders::read_text(&f, rel, max, strict).ok());
                 out.push(json!(text));
             }
             Ok(json!(out))

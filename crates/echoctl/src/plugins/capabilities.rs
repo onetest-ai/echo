@@ -544,7 +544,12 @@ pub(super) const ECHO_READS: &[(&str, &str)] = &[
     ("calendar", "the meetings Echo has read from your calendar"),
     ("me", "your name and email"),
     ("recording", "whether Echo is recording or transcribing a call now, and which"),
+    // Said on a line of its own (`THREAD_FOLDERS_LINE`): it reaches files on the disk, not Echo's own data.
+    ("thread_folders", ""),
 ];
+
+/// `uses.echo.read: ["thread_folders"]` on the sheet.
+const THREAD_FOLDERS_LINE: &str = "Reads the files in your threads' folders, read only — never what a thread leaves out";
 
 /// `uses.echo.jobs` on the sheet (echo-plugins R25).
 const JOBS_LINE: &str = "Shows Echo's background jobs and changes how often each runs, when it pauses at night and which model it uses — only when you change them in its screens";
@@ -572,7 +577,7 @@ pub(super) fn describe_echo(v: &Value) -> Result<String> {
     // plugin still installs).
     let mut said: Vec<&str> = vec![];
     for k in &read {
-        if let Some((_, words)) = ECHO_READS.iter().find(|(x, _)| x == k) {
+        if let Some((_, words)) = ECHO_READS.iter().find(|(x, _)| x == k).filter(|(_, w)| !w.is_empty()) {
             if !said.contains(words) {
                 said.push(words);
             }
@@ -587,6 +592,9 @@ pub(super) fn describe_echo(v: &Value) -> Result<String> {
         if write.iter().any(|w| w == k) {
             lines.push(line.to_string());
         }
+    }
+    if read.iter().any(|k| k == "thread_folders") {
+        lines.push(THREAD_FOLDERS_LINE.to_string());
     }
     if jobs {
         lines.push(JOBS_LINE.to_string());
@@ -711,6 +719,14 @@ mod tests {
         let only = describe_echo(&serde_json::json!({"write": ["tasks"]})).unwrap();
         assert_eq!(only, "Adds and updates tasks in your threads", "a sheet that adds one asks again: its line differs");
         assert!(describe_echo(&serde_json::json!({"write": ["calendar"]})).unwrap().contains("Asks for things this Echo doesn't have yet: calendar"));
+    }
+
+    #[test]
+    fn a_plugin_reading_its_threads_folders_has_a_line_of_its_own_on_the_sheet() {
+        let line = describe_echo(&serde_json::json!({"read": ["threads", "thread_folders"]})).unwrap();
+        assert_eq!(line, format!("Reads your threads' names and stages in Echo. {THREAD_FOLDERS_LINE}"));
+        assert_eq!(describe_echo(&serde_json::json!({"read": ["thread_folders"]})).unwrap(), THREAD_FOLDERS_LINE, "alone: no empty “Reads … in Echo”");
+        assert!(THREAD_FOLDERS_LINE.contains("read only") && THREAD_FOLDERS_LINE.contains("leaves out"));
     }
 
     #[test]
