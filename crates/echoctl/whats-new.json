@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.10.12",
+    "items": [
+      { "icon": "thread", "title": "See what to merge", "text": "To review shows both items, what differs and where the new one came from, and no longer offers numbered items like SOW 2 and SOW 3 as one.", "open": "projects" },
+      { "icon": "plugin", "title": "Plugins read your threads' folders", "text": "A plugin you allow can read the folders your threads already have, with no folder to pick: read only, never what a thread leaves out.", "open": "settings/plugins" },
+      { "icon": "plugin", "title": "Plugins know where they run", "text": "A plugin can name the app it runs in and its version, and plugins may bring larger guides and skills for Claude.", "open": "settings/plugins" }
+    ]
+  },
+  {
     "version": "0.10.11",
     "items": [
       { "icon": "record", "title": "Screen sharing works between calls", "text": "On back-to-back calls your current call gets the computer first while Echo finishes the last one, so sharing your screen in Teams no longer fails.", "open": "calls" },
