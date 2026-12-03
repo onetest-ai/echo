@@ -1309,7 +1309,8 @@ scenario(test, 'S-24', 'The calendar, preps and the Inbox on a busy day', () => 
       await expect.poll(() => paramsOf(id.done)).toEqual({ [per.key]: per.month })
       const month = shown(id.done)
       expect(month.period).toBe(per.month)
-      expect(month.done.length).toBeGreaterThanOrEqual(week.done.length)
+      // The month holds this week's items done since its 1st (a week that began last month holds more of it).
+      expect(month.done.length).toBeGreaterThanOrEqual(week.done.filter((t) => t.on >= month.since).length)
       await expect(today.frameSays(done, x.heading.month)).toBeVisible()
       await expect(today.frameSays(done, String(month.done.length))).toBeVisible()
       await expect(today.frameSays(done, fill(x.count.month, { s: s(month.done.length) }))).toBeVisible()
