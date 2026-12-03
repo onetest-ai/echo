@@ -7,7 +7,7 @@ PR. The rules are in `.ai-run/guides/development/threads-and-ledger.md`.
 
 - `ledger::apply` takes an agent's proposals. `ledger::quote_in` refuses a quote that is not one contiguous span
   (≥ 3 normalised words) of its evidence item; a status change also needs the verifier's `supports`.
-- Closing a question or risk is op `answer`, verified; a near-duplicate is `suggest_merge`. Echo's own check (`ledger::apply`) offers a new story or task as the same work as an open one of its kind when their key words (over two letters, not stop words) share at least two and 60% of both, unless each title has a number the other lacks ("SOW 2", "SOW 3"); its note says so, with no ids.
+- Closing a question or risk is op `answer`, verified; a near-duplicate is `suggest_merge`. Echo's own check (`ledger::apply`) offers a new story or task as the same work as an open one of its kind when their key words (over two letters, not stop words) share at least two and 60% of both, unless each title has a number the other lacks ("SOW 2", "SOW 3"; a day beside a month, "by 12 Nov", is a date and doesn't count); its note says so, with no ids.
 - The verify step runs in a fresh process, apart from the extractor (`projectsync::run`).
 
 ## A sync's runs

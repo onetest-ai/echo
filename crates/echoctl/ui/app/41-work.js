@@ -130,7 +130,7 @@ function samePair(a, b) {
   return [side(A), side(B)]
 }
 /** Why Echo offers it: the words it came from, or Echo's own note (an older note began "Same as T001 “…”?"). */
-const sameWhy = (s) => (s.quote ? `“${s.quote}”` : String(s.note || '').replace(/^Same as \S+ “[^”]*”\?\s*/, ''))
+const sameWhy = (s) => (s.quote ? `“${s.quote}”` : String(s.note || '').replace(/^Same as \S+ “.*”\?\s*/, ''))
 // end of the work-status block
 /** Where a record came from: its day and the call ("today · weekly 12:05"). */
 function workOrigin(w, n) {
@@ -362,7 +362,7 @@ function projectWork(p) {
       return rv(`${esc(q)}${r.p.reason ? ` <span class="set-sub">${esc(r.p.reason)}</span>` : ''}`, `${q}${r.p.reason ? ` — ${r.p.reason}` : ''}`, decide(r.p.mid), refuse(r.p.mid))
     }
     if (r.s && r.s.op === 'suggest_merge') {
-      const to = N[r.s.to] || { title: r.s.to }, [mine, theirs] = samePair(r.n.title, to.title), why = sameWhy(r.s)
+      const to = N[r.s.to] || { title: 'an item no longer here' }, [mine, theirs] = samePair(r.n.title, to.title), why = sameWhy(r.s)
       const from = dueFrom((S.pj.work.evidence || {})[r.s.evidence])
       const line = (tag, parts) => `<span class="wk-rv-line"><span class="wk-rv-tag">${esc(tag)}</span> ${parts.map((x) => x.diff ? `<mark class="wk-diff">${esc(x.text)}</mark>` : esc(x.text)).join(' ')}</span>`
       return `<div class="wk-rv wk-rv-pair" role="group" aria-label="To review"><span class="wk-rv-q" title="${esc(`New: ${r.n.title}\nAlready open: ${to.title}${why ? `\n${why}` : ''}`)}"><span class="wk-rv-line"><b>Same work?</b>${why ? ` <span class="set-sub">${esc(why)}</span>` : ''}</span>${line(`New${from ? ` · ${from}` : ''}`, mine)}${line('Already open', theirs)}</span>`

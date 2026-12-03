@@ -360,9 +360,17 @@ pub fn apply(project: &str, evid: &str, proposals: &[Value]) -> Result<Value> {
     const STOP: [&str; 16] = ["the", "and", "for", "with", "from", "into", "onto", "this", "that", "their", "them", "our", "your", "about", "over", "via"];
     let key_words = |t: &str| -> BTreeSet<String> { words(t).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect() };
     // The numbers in a title ("SOW 2", "T501", "Q3"), however short: two titles that each have one the other lacks name
-    // different things, whatever else they share (#909).
+    // different things, whatever else they share (#909). A day beside a month ("by 12 Nov", "Nov 14th") is a date, not
+    // a name: a due moved between a mail and a call is still the same work.
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
     let numbers = |t: &str| -> BTreeSet<String> {
-        norm(t).split_whitespace().map(|w| w.trim_matches('\'')).filter(|w| w.chars().any(|c| c.is_ascii_digit())).map(str::to_owned).collect()
+        let w: Vec<String> = norm(t).split_whitespace().map(|w| w.trim_matches('\'').to_owned()).collect();
+        let month = |i: Option<&String>| i.is_some_and(|x| x.len() >= 3 && MONTHS.iter().any(|m| x.starts_with(m)));
+        (0..w.len())
+            .filter(|&i| w[i].chars().any(|c| c.is_ascii_digit()))
+            .filter(|&i| !(w[i].len() <= 4 && (month(i.checked_sub(1).and_then(|j| w.get(j))) || month(w.get(i + 1)))))
+            .map(|i| w[i].clone())
+            .collect()
     };
     let mut pairs: BTreeSet<(String, String)> = BTreeSet::new();
     for e in out.iter().filter(|e| e["type"] == "create" && (e["kind"] == "story" || e["kind"] == "task")) {

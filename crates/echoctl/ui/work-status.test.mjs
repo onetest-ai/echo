@@ -42,6 +42,7 @@ test('two titles offered as the same work show what differs, the shared words cu
   assert.deepEqual(samePair('Send Acme the SSO checklist today', 'Send Acme the SSO checklist').map(show), ['Send Acme the SSO checklist [today]', 'Send Acme the SSO checklist'], 'a short shared start stays whole')
   assert.deepEqual(samePair('Book the demo', 'Call Acme back'), [[{ text: 'Book the demo', diff: false }], [{ text: 'Call Acme back', diff: false }]], 'nothing shared at either end: whole, unmarked')
   assert.equal(sameWhy({ quote: 'can you send it' }), '“can you send it”')
+  assert.equal(sameWhy({ note: 'Same as T009 “Send the “final” deck”? Their titles share most words (Echo\'s check, no model).' }), "Their titles share most words (Echo's check, no model).", 'a quote mark in the title')
   assert.equal(sameWhy({ note: "Same as T001 “Send Acme the SSO checklist”? Their titles share most words (Echo's check, no model)." }), "Their titles share most words (Echo's check, no model).", 'no id from an older note')
 })
 
