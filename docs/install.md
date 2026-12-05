@@ -127,6 +127,26 @@ If the minutes fail, the Minutes tab says why and **Show log** shows what Claude
 - **Intake:** Settings → Intake → **Use Intake** (off by default). It reads your threads' mail and channels into
   facts, and indexes them with your calls and folders for search and for Claude.
 
+## Backing up, and moving to a new computer
+
+Settings → **Backup** keeps your Echo setup in a git repository of yours, so a reinstalled or new computer gets it back.
+
+- **What goes:** calls' transcripts, minutes and notes, threads and their work, people, Intake's facts, templates,
+  dashboards, plugins and their data, and Echo's settings.
+- **What stays out:** audio, speech models, search indexes (rebuilt), sign-ins and tokens.
+- **Encrypted:** every file is encrypted on your computer before git sees it, its name too. Without your **recovery
+  key** nobody can read the backup, Echo included. Keep the key in your password manager (Settings → Backup → Show).
+- **Set up:** make an empty, private repository (GitHub, GitLab, or a folder on another disk), paste its address in
+  Settings → Backup, press **Save**, then **Back up now**. Echo backs up again every day while it runs. Git pushes with
+  your own sign-in (`gh auth login`, or an SSH key).
+- **Restore:** on the new computer install Echo and git, sign git in, and before starting Echo run:
+
+  ```
+  echoctl backup restore <repository address>
+  ```
+
+  Paste the recovery key when asked, then start Echo and sign in again (Microsoft 365, AI profiles, plugins).
+
 ## Troubleshooting
 
 | What you see | What to do |

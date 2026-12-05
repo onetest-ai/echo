@@ -215,6 +215,27 @@
    "axes": [
     "set.window_claude"
    ]
+  },
+  {
+   "id": "F-SET-25",
+   "feature": "Settings → Backup: the data folder and Echo's settings backed up to a git repository the user names (an empty, private one; the window's Repository field and Save, Stop, or `echoctl backup set <repository>` / `--off`), each file encrypted on this computer under the recovery key and stored under a name derived from its path, so the repository shows no file name or text; a file unchanged since the last backup keeps its sealed copy, so git stores only what changed; left out: audio and video, speech models, search indexes, locks and working files, sign-ins and tokens (AI profiles go without their tokens), folders outside the data folder. Back up now (`echoctl backup now`) commits and pushes with the user's own git sign-in; Last backup says when, how many files, how many changed and what was left out by kind, or why it failed (`echoctl backup status`); Recovery key Show / Copy (`echoctl backup key`), refused inside a run Echo started",
+   "priority": "high",
+   "check": "agent",
+   "axes": []
+  },
+  {
+   "id": "F-SET-26",
+   "feature": "Restore on a new computer: `echoctl backup restore <repository>` with the recovery key (typed or on standard input), before Echo runs (refused while it does), into the data folder set or the default (`--to <folder>`) when it has no calls or threads yet (refused otherwise), and into this computer's config dir; every file opened and checked against the backup's list before any is written (a wrong key or a changed file restores nothing); says what to do next (start Echo, sign in again, models download again); the backup goes on to the same repository",
+   "priority": "high",
+   "check": "agent",
+   "axes": []
+  },
+  {
+   "id": "F-SET-27",
+   "feature": "Echo's job Backup (`backup`): while Echo runs and a repository is set, a backup when the last one is older than its hours (`every`, 1–168, 24 by default; an hour after one that failed), listed with Echo's jobs and as a routine (\"Every day\", on only once a repository is set), its runs in counts only",
+   "priority": "medium",
+   "check": "agent",
+   "axes": []
   }
  ]
 }

@@ -27,6 +27,7 @@ use crate::{calls, paths, watch};
 
 mod activity;
 mod assets;
+mod backup;
 mod call;
 mod calendar;
 mod export;
@@ -491,6 +492,9 @@ fn respond(req: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     if let Some(r) = settings::route(&path, req) {
         return r;
     }
+    if let Some(r) = backup::route(&path, req) {
+        return r;
+    }
     if let Some(r) = activity::route(&path, req) {
         return r;
     }
@@ -728,6 +732,9 @@ pub fn handle(msg: &str) -> Handled {
         return r;
     }
     if let Some(r) = settings::handle(&v) {
+        return r;
+    }
+    if let Some(r) = backup::handle(&v) {
         return r;
     }
     if let Some(r) = activity::handle(&v) {

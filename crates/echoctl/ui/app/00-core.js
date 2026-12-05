@@ -16,7 +16,7 @@ const send = (msg) => window.ipc ? window.ipc.postMessage(JSON.stringify(msg))
 // `window.echo.reply`) and served (`send`): `fn` one of these handlers of `window.echo`, called with `args`; anything
 // else is dropped. Nothing is evaluated, so the page's policy needs no 'unsafe-eval' (#725). No DOM:
 // `replies.test.mjs`.
-const REPLIES = ['notice', 'saved', 'ptyOpened', 'jobsSet', 'pluginDrop', 'templateSaved', 'projectCreated', 'clientCreated']
+const REPLIES = ['notice', 'saved', 'ptyOpened', 'jobsSet', 'pluginDrop', 'templateSaved', 'projectCreated', 'clientCreated', 'backupKey']
 function answerReply(echo, r) {
   if (!echo || !r || !REPLIES.includes(r.fn) || typeof echo[r.fn] !== 'function') return
   return echo[r.fn](...(Array.isArray(r.args) ? r.args : []))

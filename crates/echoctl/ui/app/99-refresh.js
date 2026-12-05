@@ -106,6 +106,8 @@ window.echo = {
   reply(r) { return answerReply(window.echo, r) },
   /** Files dropped on the window for a plugin's view: their handles (names, never paths), to its `ctx.onFileDrop`. */
   pluginDrop(id, files) { pluginDropped(id, files) },
+  /** Settings → Backup's recovery key, asked for by the user's click on Show (`backup_show_key`). */
+  backupKey(k) { backupKeyShown(k) },
   /** Echo's answer to a plugin's `ctx.echo.jobs.set`: the jobs after the change, or why it was refused. */
   jobsSet(a) {
     const w = a && JobsAsked[a.req]
