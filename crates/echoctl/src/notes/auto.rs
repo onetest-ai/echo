@@ -19,6 +19,8 @@ pub enum NotDue {
     Gate(&'static str),
     /// The user said Not yet — until they say (`LATER`).
     Held,
+    /// Recorded on another computer sharing the backup (`backup::from_elsewhere`).
+    Elsewhere,
 }
 
 /// The user's Not yet on a call's automatic minutes (#42): `{"until": <time>}` (later) or `{"manual": true}`
@@ -90,6 +92,10 @@ pub fn auto_due(dir: &Path, cfg: &Config, now: DateTime<Local>, own: Option<&Run
     if !dir.join("transcript.md").exists() || in_progress(dir) {
         return Due::Not(NotDue::NotReady);
     }
+    // Recorded on another computer sharing the backup: its minutes are that computer's to write.
+    if crate::backup::from_elsewhere(dir) {
+        return Due::Not(NotDue::Elsewhere);
+    }
     let mine = |r: &Run| own.is_some_and(|o| o.run_id.is_some() && o.run_id == r.run_id);
     if dir.join("notes.md").exists() || raw(dir).is_some_and(|r| !mine(&r) && !abandoned_auto(dir, &r)) {
         return Due::Not(NotDue::Tried);
@@ -151,6 +157,7 @@ pub fn auto_state(dir: &Path) -> Value {
         Due::Not(NotDue::Before) => json!({ "due": "before" }),
         Due::Not(NotDue::NotReady) => json!({ "due": "not_ready" }),
         Due::Not(NotDue::Tried) => json!({ "due": "tried", "held_by": claim_holder(dir) }),
+        Due::Not(NotDue::Elsewhere) => json!({ "due": "elsewhere" }),
     }
 }
 

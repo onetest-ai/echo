@@ -1,5 +1,5 @@
-// ── Settings → Backup: the encrypted backup of the data folder and settings to the user's git repository
-// (`backup.rs`): the repository, Back up now, the last backup, the recovery key. ────────────────────────────
+// ── Settings → Backup & sync: the data folder and settings, encrypted, in the user's git repository, shared by their
+// computers (`backup.rs`): the repository, Sync now, the last pass, the computers and the main one, the recovery key. ──
 
 // ── backup-view: the last backup in words. No DOM: `ui/backup-view.test.mjs`. ──────────────────────────────
 const BackupView = (() => {
@@ -14,25 +14,38 @@ const BackupView = (() => {
     const days = Math.round((day(now) - day(d)) / 864e5)
     return days === 0 ? `today ${hm}` : days === 1 ? `yesterday ${hm}` : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm}`
   }
-  /** The last backup: {ok, text, left} — what it did, or why it failed; what it left out, by kind. */
+  /** The last pass: {ok, text, left} — what it sent and took, or why it failed; what it left out, by kind. */
   function last(s, now = new Date()) {
-    if (!s || !s.at) return { ok: null, text: 'Not backed up yet.', left: '' }
-    if (!s.ok) return { ok: false, text: `Failed ${when(s.at, now)}: ${s.error || 'no reason given'}`, left: '' }
-    const changed = Number(s.changed || 0)
-    const text = `${when(s.at, now)} · ${n(s.files)} file${s.files === 1 ? '' : 's'}, ${changed ? `${n(changed)} changed` : 'nothing changed'}`
+    if (!s || !s.at) return { ok: null, text: 'Not backed up yet.', left: '', held: '' }
+    if (!s.ok) return { ok: false, text: `Failed ${when(s.at, now)}: ${s.error || 'no reason given'}`, left: '', held: '' }
+    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = Number(s.conflicts || 0)
+    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, clash && `${n(clash)} changed on two computers (the other copy kept in the backup folder)`].filter(Boolean)
+    const text = `${when(s.at, now)} · ${n(s.files)} file${s.files === 1 ? '' : 's'}, ${did.length ? did.join(', ') : 'nothing changed'}`
     const left = Object.entries(s.left_out || {}).filter(([, c]) => c > 0).map(([k, c]) => `${n(c)} ${WHY[k] ? WHY[k][c === 1 ? 0 : 1] : k}`).join(', ')
-    return { ok: true, text, left: left ? `Left out: ${left}.` : '' }
+    const held = Number(s.held_deletions || 0)
+    return { ok: true, text, left: left ? `Left out: ${left}.` : '', held: held ? `${n(held)} file${held === 1 ? '' : 's'} gone from this computer wait for your yes before they go from your other computers too.` : '' }
   }
-  return { when, last }
+  /** The computers sharing the backup, the main one first, then by last sync: [{name, sub, main, me}]. */
+  function computers(d, now = new Date()) {
+    const me = d && d.this ? d.this.id : null
+    return ((d && d.computers) || []).map((c) => ({ name: c.name || 'A computer', main: c.id === d.main, me: c.id === me, sub: `${c.id === me ? 'This computer · ' : ''}${c.seen ? `last synced ${when(c.seen, now)}` : 'never synced'}${c.echo ? ` · Echo ${c.echo}` : ''}` }))
+      .sort((a, b) => (b.main - a.main))
+  }
+  return { when, last, computers }
 })()
 // end of the backup-view block
 
-const BK = { data: null, at: 0, key: null, typed: null, asked: false }
+const BK = { data: null, at: 0, key: null, typed: null, asked: 0, timer: null }
 async function loadBackup() {
   BK.at = Date.now()
   try { BK.data = await get('api/backup') } catch { /* app restarting */ }
-  if (BK.data && !BK.data.running) BK.asked = false
-  if (S.view === 'settings' && S.setSection === 'backup') render()
+  const shown = S.view === 'settings' && S.setSection === 'backup'
+  // Asked for a pass: read again shortly, on our own (a pass with nothing to do moves nothing else that would draw the
+  // page again), until its result is newer than the ask — or a while passed (one refused before it starts writes none).
+  const last = BK.data && BK.data.last && Date.parse(BK.data.last.at)
+  if (BK.asked && BK.data && !BK.data.running && (last >= BK.asked - 1000 || Date.now() - BK.asked > 15000)) BK.asked = 0
+  if (shown && (BK.asked || (BK.data && BK.data.running)) && !BK.timer) BK.timer = setTimeout(() => { BK.timer = null; loadBackup() }, 1000)
+  if (shown) render()
 }
 function backupSettings() {
   const d = BK.data
@@ -46,17 +59,25 @@ function backupSettings() {
     + (d.remote ? `<button class="btn" data-bk-off>Stop</button>` : '')
   const l = BackupView.last(d.last)
   const lastSub = `${l.ok === false ? `<span class="warn">${esc(l.text)}</span>` : esc(l.text)}${l.left ? `<br>${esc(l.left)}` : ''}`
-  const now = d.remote ? `<button class="btn primary" data-bk-now${busy ? ' disabled' : ''}>${busy ? 'Backing up…' : 'Back up now'}</button>` : ''
+  const now = d.remote ? `<button class="btn primary" data-bk-now${busy ? ' disabled' : ''}>${busy ? 'Syncing…' : 'Sync now'}</button>` : ''
   const key = BK.key ? `<code class="bk-key">${esc(BK.key)}</code>` : ''
   const keyCtl = d.key_made || d.remote ? `<button class="btn" data-bk-key>${BK.key ? 'Hide' : 'Show'}</button><button class="btn" data-bk-copy>Copy</button>` : ''
-  return setCard('Backup', [
-    setRow('Repository', 'An empty, private git repository made for this backup: GitHub, GitLab, or a folder on another disk. Git on this computer pushes to it with your own sign-in.', repo),
-    setRow('Last backup', `${lastSub}${d.remote ? `<br>Echo backs up every ${esc(String(d.every_hours || 24))} hours while it runs.` : ''}`, now),
-    setRow('Recovery key', `Restoring needs it: the backup is encrypted on this computer, and without the key nobody can read it — Echo included. Keep it in your password manager.${key ? `<br>${key}` : ''}`, keyCtl),
-  ]) + setCard('What it holds', [
-    setRow('Backed up', "Calls' transcripts, minutes and notes, threads and their work, people, Intake's facts, templates, dashboards, plugins and their data, and Echo's settings.", ''),
+  const list = BackupView.computers(d)
+  const iAmMain = list.some((c) => c.me && c.main)
+  const rows = list.map((c) => setRow(`${esc(c.name)}${c.main ? ' <span class="tag">Main</span>' : ''}`, esc(c.sub), c.me && !c.main ? `<button class="btn" data-bk-main${busy ? ' disabled' : ''}>Make this the main computer</button>` : ''))
+  return setCard('Backup & sync', [
+    setRow('Repository', 'An empty, private git repository made for this: GitHub, GitLab, or a folder on another disk. Git on this computer pushes to it with your own sign-in. Your other computers join it with the same recovery key.', repo),
+    setRow('Last sync', `${lastSub}${d.remote ? `<br>Echo syncs every ${esc(String(d.every_minutes || 10))} minutes while it runs.` : ''}`, now),
+    ...(l.held ? [setRow('<span class="warn">⚠</span> Files gone here', `${esc(l.held)} Put them back if that wasn't you; they're kept in the backup until you say so.`, `<button class="btn" data-bk-allow${busy ? ' disabled' : ''}>Remove them everywhere</button>`)] : []),
+    setRow('Recovery key', `Restoring and joining need it: everything is encrypted on this computer, and without the key nobody can read it — Echo included. Keep it in your password manager.${key ? `<br>${key}` : ''}`, keyCtl),
+  ]) + (rows.length ? setCard('Computers', [
+    ...rows,
+    setRow('The main computer', `${iAmMain ? 'This computer' : 'The main computer'} reads mail, chats and calendars for every computer: the thread sync, Needs you now, prep, Intake's reading and plugins' routines run there only. A call's minutes are written on the computer that recorded it.`, ''),
+  ]) : '') + setCard('What it holds', [
+    setRow('Backed up and shared', "Calls' transcripts, minutes and notes, threads and their work, people, Intake's facts, templates, plugins and their data, dashboards, the Today layout and the jobs' settings.", ''),
+    setRow("Each computer's own", "AI profiles (without tokens), the window's layout and what a running Echo keeps for itself — backed up, never shared.", ''),
     setRow('Left out', "Audio, speech models, search indexes (rebuilt), sign-ins and tokens, and folders your threads read from outside the data folder.", ''),
-    setRow('On a new computer', 'Install Echo and git, then before starting Echo run <code>echoctl backup restore &lt;repository&gt;</code> with your recovery key. Sign in again after.', ''),
+    setRow('Another computer', 'Install Echo and git, then before starting Echo run <code>echoctl backup restore &lt;repository&gt; --new</code> with your recovery key (<code>--as &lt;name&gt;</code> instead for a reinstalled computer). Sign in again after.', ''),
   ])
 }
 document.addEventListener('input', (e) => {
@@ -67,12 +88,14 @@ function backupKeyShown(k) { BK.key = typeof k === 'string' && k ? k : null; ren
 // Only the user's own click acts (`isTrusted`): a plugin's markup or script runs in this page, and an event it raises
 // changes nothing and reveals nothing, as for plugins' settings.
 document.addEventListener('click', (e) => {
-  const t = e.isTrusted && e.target.closest && e.target.closest('[data-bk-save],[data-bk-off],[data-bk-now],[data-bk-key],[data-bk-copy]')
+  const t = e.isTrusted && e.target.closest && e.target.closest('[data-bk-save],[data-bk-off],[data-bk-now],[data-bk-main],[data-bk-allow],[data-bk-key],[data-bk-copy]')
   if (!t || t.disabled) return
   const d = t.dataset
   if (d.bkSave !== undefined) { send({ cmd: 'backup_set', remote: String(BK.typed || '').trim() }); BK.typed = null; return setTimeout(loadBackup, 300) }
   if (d.bkOff !== undefined) { send({ cmd: 'backup_set', remote: null }); BK.typed = null; return setTimeout(loadBackup, 300) }
-  if (d.bkNow !== undefined) { send({ cmd: 'backup_now' }); BK.asked = true; render(); return setTimeout(loadBackup, 800) }
+  if (d.bkNow !== undefined) { send({ cmd: 'backup_now' }); BK.asked = Date.now(); render(); return setTimeout(loadBackup, 500) }
+  if (d.bkAllow !== undefined) { send({ cmd: 'backup_allow_deletions' }); BK.asked = Date.now(); render(); return setTimeout(loadBackup, 500) }
+  if (d.bkMain !== undefined) { send({ cmd: 'backup_main' }); BK.asked = Date.now(); render(); return setTimeout(loadBackup, 500) }
   if (d.bkCopy !== undefined) { send({ cmd: 'backup_copy_key' }); t.textContent = 'Copied'; return }
   if (d.bkKey !== undefined) {
     if (BK.key) { BK.key = null; return render() }
