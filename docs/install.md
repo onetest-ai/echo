@@ -158,9 +158,10 @@ and all your computers share it, so Echo is the same on each.
 - **The main computer** reads mail, chats and calendars for everyone. The thread sync, Needs you now, prep, Intake's
   reading and plugins' routines run only there. The first computer is the main one; any other can take over (Settings →
   Backup & sync → **Make this the main computer**). A call's minutes are written on the computer that recorded it.
-- **Changed on two computers at once:** a thread's work keeps both computers' changes. For any other file the main
-  computer's copy wins, and the other is kept in the backup folder (`backup/conflicts/` in Echo's settings folder) for
-  30 days.
+- **Changed on two computers at once:** Echo merges what each computer changed (different fields, different items).
+  Where both changed the same thing differently, you choose: **Changed on two computers** in Settings → Backup & sync and
+  in Needs you now on Today shows both values with **Keep …'s** (and **Keep both** for a text file). The main computer's
+  value shows until you choose, and your choice reaches every computer.
 - **Many files gone at once** (more than 25, and more than a tenth): they stay on your other computers until you confirm
   (Settings → Backup & sync → **Remove them everywhere**, or `echoctl backup now --allow-deletions`); everything else
   keeps syncing. Files a sync removes are kept for 30 days (`.echo/sync-removed/` in the data folder).

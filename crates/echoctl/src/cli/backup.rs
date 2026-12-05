@@ -26,6 +26,15 @@ pub enum BackupCmd {
     Main,
     /// Print the recovery key: keep it in your password manager — restoring needs it
     Key,
+    /// What changed on two computers and waits for your choice (JSON)
+    Conflicts,
+    /// Settle a change made on two computers: `--keep` one value — its number (0, 1), its computer's id or name — or
+    /// `both` (a note's two texts, Markdown or plain text) or `dismiss` (leave it as it is now)
+    Resolve {
+        id: String,
+        #[arg(long)]
+        keep: String,
+    },
     /// Restore a backup onto this computer before Echo runs, or join the computers sharing it; the key is read from
     /// the terminal (or standard input)
     Restore {
@@ -55,6 +64,8 @@ pub fn backup(cmd: Option<BackupCmd>) -> Result<()> {
         BackupCmd::Now { allow_deletions: false } => crate::backup::back_up()?,
         BackupCmd::Now { allow_deletions: true } => crate::backup::back_up_allowing_deletions()?,
         BackupCmd::Main => crate::backup::make_main()?,
+        BackupCmd::Conflicts => crate::backup::conflicts(),
+        BackupCmd::Resolve { id, keep } => crate::backup::resolve(&id, &keep)?,
         BackupCmd::Key => {
             println!("{}", crate::backup::recovery_key()?);
             return Ok(());

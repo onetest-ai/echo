@@ -22,6 +22,11 @@ pub(super) fn handle(v: &Value) -> Option<Handled> {
             std::thread::spawn(crate::backup::run_job);
             true.into()
         }
+        // Settings → Backup & sync's or Today's "Changed on two computers": the value the user keeps.
+        "backup_resolve" => match crate::backup::resolve(v["id"].as_str().unwrap_or(""), v["keep"].as_str().unwrap_or("")) {
+            Ok(_) => true.into(),
+            Err(e) => notice(&format!("{e:#}")),
+        },
         // The user's yes to files gone here going from every computer.
         "backup_allow_deletions" => {
             std::thread::spawn(|| {

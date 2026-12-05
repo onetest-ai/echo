@@ -186,7 +186,7 @@ pub fn action_kind(argv: &[String]) -> Option<&'static str> {
         "dashboard" if matches!(second, "list" | "presets" | "export") => None,
         "vocab" | "series" | "ai" | "model" | "config" | "home" | "intake" | "brain" | "jobs" if matches!(second, "" | "list" | "show") => None,
         "jobs" if second == "runs" || second == "routines" => None,
-        "backup" if matches!(second, "" | "status") => None,
+        "backup" if matches!(second, "" | "status" | "conflicts") => None,
         _ => Some("change"),
     }
 }

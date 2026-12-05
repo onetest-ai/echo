@@ -710,6 +710,8 @@ pub fn view(tasks: &Value) -> Value {
     let (day, needs) = (w("core:calendar.agenda"), w("core:needs.now"));
     json!({"date": Local::now().to_rfc3339(), "day": day["day"], "calendar_stale": day["calendar_stale"], "work": w("core:tasks.mine"), "cards": w("core:routines.cards")["cards"],
            "asks": load_asks(), "needs": {"items": needs["items"], "checked_at": needs["checked_at"], "errors": needs["errors"], "signed_in": needs["signed_in"]},
+           // Changed on two of the user's computers, waiting for their choice (Needs you now shows them first).
+           "sync_conflicts": crate::backup::conflicts(),
            "me": crate::config::Config::load().ok().and_then(|c| c.me).map(|p| p.name)})
 }
 
@@ -761,7 +763,8 @@ mod tests {
         let (_env, _) = paths::testenv::folders("today-view-shape");
         let v = view(&json!({"piles": {}, "asks": [], "projects": []}));
         let keys: Vec<_> = v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, ["asks", "calendar_stale", "cards", "date", "day", "me", "needs", "work"]);
+        assert_eq!(keys, ["asks", "calendar_stale", "cards", "date", "day", "me", "needs", "sync_conflicts", "work"]);
+        assert_eq!(v["sync_conflicts"], json!([]), "none without sync");
         let needs: Vec<_> = v["needs"].as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(needs, ["checked_at", "errors", "items", "signed_in"]);
         assert!(v["day"].is_array() && v["cards"].is_array() && v["work"]["mine"]["items"].is_array(), "{v}");
