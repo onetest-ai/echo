@@ -84,7 +84,7 @@ pub(super) struct Done {
     pub removed: usize,
     pub pulled: usize,
     pub conflicts: usize,
-    /// Threads' work logs changed on two computers, merged into one.
+    /// Files changed on two computers whose changes were both kept.
     pub merged: usize,
     pub left: BTreeMap<&'static str, u64>,
     pub pushed: bool,
@@ -596,9 +596,14 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
                 wait(st, blob, Some(&logical));
                 continue;
             }
-            if s.clashes.is_empty() {
+            // Merged: both computers' changes kept, a field waiting for the user or not.
+            let same = |a: &[u8], b: &[u8]| a == b || matches!((serde_json::from_slice::<Value>(a), serde_json::from_slice::<Value>(b)), (Ok(x), Ok(y)) if x == y);
+            // This computer's own settings in config.json aren't in the settled copy.
+            let ours_shared = if logical == "data/.echo/config.json" { without_machine_keys(&ours).unwrap_or_else(|| ours.clone()) } else { ours.clone() };
+            if s.clashes.is_empty() || (!same(&s.bytes, &ours_shared) && !same(&s.bytes, &theirs)) {
                 merged += 1;
-            } else {
+            }
+            if !s.clashes.is_empty() {
                 // The copy not shown is kept aside too (a large or binary one, a value too large for the record).
                 if !t.i_am_main {
                     set_aside(&at, &logical, &ours);

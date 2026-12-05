@@ -1165,6 +1165,39 @@ mod tests {
     }
 
     #[test]
+    fn a_file_merged_from_both_computers_counts_as_merged_even_when_a_field_in_it_waits_for_the_user() {
+        let (_env, root) = testenv::folders("backup-merged-count");
+        let (remote, key) = computer_a(&root);
+        put(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops","owner":"Dana"}"#);
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"laptop's","owner":"Lee"}"#);
+        testenv::computer(&root, "a");
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"studio's","owner":"Dana"}"#);
+        back_up().unwrap();
+        testenv::computer(&root, "b");
+        let s = back_up().unwrap();
+        assert_eq!((s["conflicts"].as_u64(), s["merged"].as_u64()), (Some(1), Some(1)), "the owner kept from B, the name waits: {s}");
+        let doc = serde_json::from_str::<Value>(&read(&paths::home().join("projects/acme-ops/profile.json"))).unwrap();
+        assert_eq!((doc["name"].as_str(), doc["owner"].as_str()), (Some("studio's"), Some("Lee")), "{doc}");
+    }
+
+    #[test]
+    fn a_settings_clash_on_the_main_computer_keeps_only_its_side_and_is_not_counted_as_merged() {
+        let (_env, root) = testenv::folders("backup-merged-config");
+        let (remote, key) = computer_a(&root);
+        put(&paths::home().join(".echo/config.json"), r#"{"languages":["en"],"use_gpu":true}"#);
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        edit(&paths::home().join(".echo/config.json"), r#"{"languages":["en","uk"]}"#);
+        back_up().unwrap();
+        testenv::computer(&root, "a");
+        edit(&paths::home().join(".echo/config.json"), r#"{"languages":["en","ru"],"use_gpu":true}"#);
+        let s = back_up().unwrap();
+        assert_eq!((s["conflicts"].as_u64(), s["merged"].as_u64()), (Some(1), Some(0)), "only the main computer's side kept: {s}");
+    }
+
+    #[test]
     fn a_change_made_on_two_computers_waits_for_the_users_choice_which_reaches_every_computer() {
         let (_env, root) = testenv::folders("backup-resolve");
         let (remote, key) = computer_a(&root);
