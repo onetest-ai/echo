@@ -14,12 +14,13 @@ const BackupView = (() => {
     const days = Math.round((day(now) - day(d)) / 864e5)
     return days === 0 ? `today ${hm}` : days === 1 ? `yesterday ${hm}` : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm}`
   }
-  /** The last pass: {ok, text, left} — what it sent and took, or why it failed; what it left out, by kind. */
-  function last(s, now = new Date()) {
+  /** The last pass: {ok, text, left} — what it sent and took, or why it failed; what it left out, by kind. `waiting`: the
+   * changes still waiting for a choice now (one chosen since the pass no longer counts). */
+  function last(s, now = new Date(), waiting = null) {
     if (!s || !s.at) return { ok: null, text: 'Not backed up yet.', left: '', held: '' }
     if (!s.ok) return { ok: false, text: `Failed ${when(s.at, now)}: ${s.error || 'no reason given'}`, left: '', held: '' }
-    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = Number(s.conflicts || 0), both = Number(s.merged || 0)
-    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, both && `${n(both)} thread${both === 1 ? '' : 's'}' work changed on two computers, kept from both`, clash && `${n(clash)} changed on two computers, waiting for your choice`].filter(Boolean)
+    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = waiting == null ? Number(s.conflicts || 0) : Math.min(Number(s.conflicts || 0), waiting), both = Number(s.merged || 0)
+    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, both && `${n(both)} file${both === 1 ? '' : 's'} changed on two computers, kept from both`, clash && `${n(clash)} changed on two computers, waiting for your choice`].filter(Boolean)
     const text = `${when(s.at, now)} · ${n(s.files)} file${s.files === 1 ? '' : 's'}, ${did.length ? did.join(', ') : 'nothing changed'}`
     const left = Object.entries(s.left_out || {}).filter(([, c]) => c > 0).map(([k, c]) => `${n(c)} ${WHY[k] ? WHY[k][c === 1 ? 0 : 1] : k}`).join(', ')
     const held = Number(s.held_deletions || 0)
@@ -80,13 +81,14 @@ function backupSettings() {
   const d = BK.data
   // Settings draws again every few seconds: read again then, often while a backup runs.
   if (Date.now() - BK.at > (d && (d.running || BK.asked) ? 1500 : 5000)) loadBackup()
-  if (!d) return `<div class="skeleton" style="padding:20px">${'<i></i>'.repeat(4)}</div>`
+  const head = '<h2>Backup &amp; sync</h2><p class="set-lead">An encrypted copy of Echo in a git repository of yours, shared by your computers so Echo is the same on each.</p>'
+  if (!d) return `${head}<div class="skeleton" style="padding:20px">${'<i></i>'.repeat(4)}</div>`
   const busy = d.running || BK.asked
   const typed = BK.typed != null ? BK.typed : d.remote || ''
   const repo = `<input class="set-in bk-remote" data-bk-remote value="${esc(typed)}" placeholder="https://github.com/you/echo-backup.git" aria-label="Backup repository">`
     + `<button class="btn" data-bk-save${typed.trim() && typed.trim() !== (d.remote || '') ? '' : ' disabled'}>Save</button>`
     + (d.remote ? `<button class="btn" data-bk-off>Stop</button>` : '')
-  const l = BackupView.last(d.last)
+  const l = BackupView.last(d.last, new Date(), (d.conflicts || []).length)
   const lastSub = `${l.ok === false ? `<span class="warn">${esc(l.text)}</span>` : esc(l.text)}${l.left ? `<br>${esc(l.left)}` : ''}`
   const now = d.remote ? `<button class="btn primary" data-bk-now${busy ? ' disabled' : ''}>${busy ? 'Syncing…' : 'Sync now'}</button>` : ''
   const key = BK.key ? `<code class="bk-key">${esc(BK.key)}</code>` : ''
@@ -94,7 +96,7 @@ function backupSettings() {
   const list = BackupView.computers(d)
   const iAmMain = list.some((c) => c.me && c.main)
   const rows = list.map((c) => setRow(`${esc(c.name)}${c.main ? ' <span class="tag">Main</span>' : ''}`, esc(c.sub), c.me && !c.main ? `<button class="btn" data-bk-main${busy ? ' disabled' : ''}>Make this the main computer</button>` : ''))
-  return setCard('Backup & sync', [
+  return head + setCard('', [
     setRow('Repository', 'An empty, private git repository made for this: GitHub, GitLab, or a folder on another disk. Git on this computer pushes to it with your own sign-in. Your other computers join it with the same recovery key.', repo),
     setRow('Last sync', `${lastSub}${d.remote ? `<br>Echo syncs every ${esc(String(d.every_minutes || 10))} minutes while it runs.` : ''}`, now),
     ...(l.held ? [setRow('<span class="warn">⚠</span> Files gone here', `${esc(l.held)} Put them back if that wasn't you; they're kept in the backup until you say so.`, `<button class="btn" data-bk-allow${busy ? ' disabled' : ''}>Remove them everywhere</button>`)] : []),

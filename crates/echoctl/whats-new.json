@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.10.13",
+    "items": [
+      { "icon": "shield", "title": "Back up Echo to your own repository", "text": "Echo keeps an encrypted copy of your calls, threads and settings in a private git repository of yours, ready to restore after a reinstall.", "open": "settings/backup" },
+      { "icon": "link", "title": "The same Echo on all your computers", "text": "Computers that share one backup keep the same calls, threads and settings, and one main computer reads mail and chats for all of them.", "open": "settings/backup" },
+      { "icon": "thread", "title": "Changes from two computers kept", "text": "What you changed on two computers is merged, and a real clash waits for your choice in Today and in Settings.", "open": "today" }
+    ]
+  },
+  {
     "version": "0.10.12",
     "items": [
       { "icon": "thread", "title": "See what to merge", "text": "To review shows both items, what differs and where the new one came from, and no longer offers numbered items like SOW 2 and SOW 3 as one.", "open": "projects" },
