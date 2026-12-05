@@ -46,6 +46,7 @@ cases:
   - tests/cases/settings/TC-040_intake-turns-reading-mail-and-channels-on-and-off-and-shows-the-last-read.md
   - tests/cases/vocabulary/TC-010_the-dictionary-is-in-settings-vocabulary-with-intake-off.md
   - tests/cases/settings/TC-043_settings-backup-backs-up-encrypted-to-a-repository-and-shows-the-last-backup-and-the-key.md
+  - tests/cases/settings/TC-044_changed-on-two-computers-waits-in-settings-and-today-and-the-choice-reaches-both.md
 auto: [tests/auto/specs/S-11.spec.mjs]
 ---
 
@@ -115,7 +116,8 @@ auto: [tests/auto/specs/S-11.spec.mjs]
 | 39 | `templates/TC-020_a-new-template-keeps-every-section-when-created-with-it.md` | 38 | On stage 38's view (Settings → Templates): in step 1 skip the navigation. Keep its teardown |
 | 40 | `settings/TC-040_intake-turns-reading-mail-and-channels-on-and-off-and-shows-the-last-read.md` | — | — |
 | 41 | `vocabulary/TC-010_the-dictionary-is-in-settings-vocabulary-with-intake-off.md` | — | Earlier stages leave other learned terms: in step 2 "Learned from calls" counts them too and lists "Okta" among them; in step 3 the match count may be more than 1 (Okta SSO), the term "Okta" is among them |
-| 42 | `settings/TC-043_settings-backup-backs-up-encrypted-to-a-repository-and-shows-the-last-backup-and-the-key.md` | — | Last (it backs up everything the earlier stages left) |
+| 42 | `settings/TC-043_settings-backup-backs-up-encrypted-to-a-repository-and-shows-the-last-backup-and-the-key.md` | — | It backs up everything the earlier stages left |
+| 43 | `settings/TC-044_changed-on-two-computers-waits-in-settings-and-today-and-the-choice-reaches-both.md` | — | Last: computer A is the scenario's data; its repository is the stage's own (stage 42's is stopped) |
 
 ## Notes
 - The stages share state instead of undoing it: a switch, a language choice, the name and the profile stay as their stage set them when no later stage reads them (stages 4, 5, 8–11), and an edit stays for the next stage that would make it again (stages 15→16, 22→23, 26→27, 30→31, 33→34). Teardowns that a later stage's first check needs are kept: the template Resets (stages 17–21, so each starts from Echo's Status sync and stage 28 reads it built in), the vocabulary removals before a CLI step, and the two choices kept in the browser (stages 3 and 7).

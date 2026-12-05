@@ -38,10 +38,21 @@ fn rename_nodes(e: &mut Value, to: &BTreeMap<String, String>) {
     }
 }
 
-/// `theirs` and `ours` as one log, or None when they can't be (they don't start alike; or a node this computer made
-/// must be renamed and is already linked from another thread, whose log would still name the old id): the caller then
-/// keeps one copy whole.
-pub fn merge_logs(theirs: &str, ours: &str) -> Option<String> {
+/// A field of one node the user set on both computers to different values since they last agreed: the user decides
+/// (`backup::conflicts`). Meanwhile the log shows the main computer's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FieldClash {
+    pub node: String,
+    pub field: String,
+    pub ours: Value,
+    pub theirs: Value,
+}
+
+/// `theirs` and `ours` as one log, with the fields both set differently (`FieldClash`): `ours_wins` (this computer is
+/// the main one) keeps this computer's edit last, else this computer's edit of that field leaves the log (kept in the
+/// clash, for the user's choice). None when they can't be one log (they don't start alike; or a node this computer
+/// made must be renamed and is already linked from another thread, whose log would still name the old id).
+pub fn merge_logs(theirs: &str, ours: &str, ours_wins: bool) -> Option<(String, Vec<FieldClash>)> {
     let t: Vec<&str> = theirs.lines().filter(|l| !l.trim().is_empty()).collect();
     let o: Vec<&str> = ours.lines().filter(|l| !l.trim().is_empty()).collect();
     let common = t.iter().zip(&o).take_while(|(a, b)| a == b).count();
@@ -100,12 +111,46 @@ pub fn merge_logs(theirs: &str, ours: &str) -> Option<String> {
     if linked {
         return None;
     }
+    // The fields the other computer's events since then set, by node: the last value of each.
+    let mut theirs_set: BTreeMap<(String, String), Value> = BTreeMap::new();
+    for l in &t[common..] {
+        let Ok(e) = serde_json::from_str::<Value>(l) else { continue };
+        if let (true, Some(node), Some(set)) = (e["type"] == "human" && e["op"] == "edit", e["node"].as_str(), e["set"].as_object()) {
+            for (f, v) in set {
+                theirs_set.insert((node.to_string(), f.clone()), v.clone());
+            }
+        }
+    }
+    // This computer's last value of each field it set since, by node (its events renamed first): a clash only where the
+    // two last values differ.
+    let mut ours_last: BTreeMap<(String, String), Value> = BTreeMap::new();
+    for e in events.iter_mut().flatten() {
+        rename_nodes(e, &renamed);
+        if let (true, Some(node), Some(set)) = (e["type"] == "human" && e["op"] == "edit", e["node"].as_str(), e["set"].as_object()) {
+            for (f, v) in set {
+                ours_last.insert((node.to_string(), f.clone()), v.clone());
+            }
+        }
+    }
+    let clashes: BTreeMap<(String, String), FieldClash> = ours_last
+        .iter()
+        .filter_map(|(k, o)| theirs_set.get(k).filter(|t| *t != o).map(|t| (k.clone(), FieldClash { node: k.0.clone(), field: k.1.clone(), ours: o.clone(), theirs: t.clone() })))
+        .collect();
     let have: BTreeSet<&str> = t.iter().copied().collect();
     let mut out: Vec<String> = t.iter().map(|l| l.to_string()).collect();
     for e in events {
         let line = match e {
             Ok(mut v) => {
-                rename_nodes(&mut v, &renamed);
+                // Not the main computer: its edits of a field that clashes leave the log (the clash keeps its value).
+                if !ours_wins && v["type"] == "human" && v["op"] == "edit" {
+                    let node = v["node"].as_str().unwrap_or("").to_string();
+                    if let Some(set) = v["set"].as_object_mut() {
+                        set.retain(|f, _| !clashes.contains_key(&(node.clone(), f.clone())));
+                        if set.is_empty() {
+                            continue;
+                        }
+                    }
+                }
                 v.to_string()
             }
             Err(l) => l.to_string(),
@@ -115,7 +160,7 @@ pub fn merge_logs(theirs: &str, ours: &str) -> Option<String> {
             out.push(line);
         }
     }
-    Some(format!("{}\n", out.join("\n")))
+    Some((format!("{}\n", out.join("\n")), clashes.into_values().collect()))
 }
 
 #[cfg(test)]
@@ -148,7 +193,7 @@ mod tests {
         human_event(&p.id, &json!({"op": "edit", "node": shared_id, "set": {"state": "done"}})).unwrap();
         human_event(&p.id, &json!({"op": "edit", "node": mine_id, "set": {"due": "2026-12-12"}})).unwrap();
         let ours = lines(&l);
-        let merged = merge_logs(&theirs, &ours).unwrap();
+        let merged = merge_logs(&theirs, &ours, false).unwrap().0;
         assert!(merged.starts_with(&theirs), "the other computer's log as it was, then this one's");
         fs::write(l.dir.join("events.jsonl"), &merged).unwrap();
         let tree = fold(&l).unwrap();
@@ -159,8 +204,8 @@ mod tests {
         assert_eq!(diagram.due.as_deref(), Some("2026-12-12"), "the laptop's edit follows its task's new id");
         assert_eq!(titled("Send the SAML config").state, "done", "the laptop's edit of a shared task");
         // Merging again, or the other way round once agreed, adds nothing.
-        assert_eq!(merge_logs(&merged, &merged).unwrap(), merged);
-        assert_eq!(merge_logs(&merged, &theirs).unwrap(), merged);
+        assert_eq!(merge_logs(&merged, &merged, false).unwrap().0, merged);
+        assert_eq!(merge_logs(&merged, &theirs, false).unwrap().0, merged);
         // The next task made after the merge takes the next free id.
         let next = human_event(&p.id, &json!({"op": "create", "kind": "task", "title": "Run the pilot", "parent": s_id, "internal_owner": "Me"})).unwrap();
         assert!(tree.nodes.get(next["id"].as_str().unwrap()).is_none(), "{next}");
@@ -179,7 +224,7 @@ mod tests {
         ]
         .join("
 ");
-        let m = merge_logs(&theirs, &ours).unwrap();
+        let m = merge_logs(&theirs, &ours, true).unwrap().0;
         let last: Vec<Value> = m.lines().skip(2).map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!((last[0]["id"].as_str(), last[0]["fields"]["title"].as_str()), (Some("T002"), Some("T001")), "the id, not a title that happens to read alike");
         assert_eq!((last[1]["node"].as_str(), last[1]["note"].as_str(), last[1]["target"].as_str()), (Some("T002"), Some("T001"), Some("T001")));
@@ -187,19 +232,40 @@ mod tests {
         let same = format!("{base}
 {}
 {}", r#"{"type":"create","id":"T002","kind":"task","mid":"a"}"#, r#"{"type":"human","op":"edit","node":"T002","set":{"state":"done"}}"#);
-        let m2 = merge_logs(&theirs, &same).unwrap();
+        let m2 = merge_logs(&theirs, &same, true).unwrap().0;
         assert_eq!(m2.lines().count(), 3, "{m2}");
         assert!(m2.lines().last().unwrap().contains(r#""node":"T001""#), "{m2}");
         // Linked from another thread under its old id: not merged.
         let linked = format!("{ours}
 {}", r#"{"type":"human","op":"xref","node":"T001","thread":"globex","target":"T009"}"#);
-        assert_eq!(merge_logs(&theirs, &linked), None);
+        assert_eq!(merge_logs(&theirs, &linked, true), None);
+    }
+
+    #[test]
+    fn a_field_set_differently_on_both_is_a_clash_and_the_main_computers_value_shows() {
+        let base = r#"{"type":"create","id":"T001","kind":"task","mid":"a"}"#;
+        let theirs = format!("{base}\n{}\n", r#"{"type":"human","op":"edit","node":"T001","set":{"due":"2026-12-10","state":"progress"},"mid":"x"}"#);
+        let ours = format!("{base}\n{}\n", r#"{"type":"human","op":"edit","node":"T001","set":{"due":"2026-12-12","title":"Renamed"},"mid":"y"}"#);
+        // This computer isn't the main one: its due date leaves the log, its title stays; the clash keeps both.
+        let (m, c) = merge_logs(&theirs, &ours, false).unwrap();
+        assert_eq!(c, vec![FieldClash { node: "T001".into(), field: "due".into(), ours: json!("2026-12-12"), theirs: json!("2026-12-10") }]);
+        assert!(m.lines().last().unwrap().contains(r#""set":{"title":"Renamed"}"#), "{m}");
+        // It is the main one: its edit stays, last.
+        let (m, c) = merge_logs(&theirs, &ours, true).unwrap();
+        assert_eq!(c.len(), 1);
+        assert!(m.lines().last().unwrap().contains("2026-12-12"), "{m}");
+        // This computer set it twice, the second time to the other's value: no clash.
+    let twice = format!("{base}\n{}\n{}\n", r#"{"type":"human","op":"edit","node":"T001","set":{"due":"2026-12-01"},"mid":"p"}"#, r#"{"type":"human","op":"edit","node":"T001","set":{"due":"2026-12-10"},"mid":"q"}"#);
+    assert!(merge_logs(&theirs, &twice, false).unwrap().1.is_empty());
+    // The same value on both: no clash.
+        let same = format!("{base}\n{}\n", r#"{"type":"human","op":"edit","node":"T001","set":{"due":"2026-12-10"},"mid":"z"}"#);
+        assert!(merge_logs(&theirs, &same, false).unwrap().1.is_empty());
     }
 
     #[test]
     fn two_logs_that_dont_start_alike_are_not_merged() {
-        assert_eq!(merge_logs("{\"a\":1}\n", "{\"b\":1}\n"), None);
-        assert_eq!(merge_logs("", "{\"b\":1}\n").as_deref(), Some("{\"b\":1}\n"));
-        assert_eq!(merge_logs("{\"a\":1}\n{\"c\":1}\n", "{\"a\":1}\n").as_deref(), Some("{\"a\":1}\n{\"c\":1}\n"));
+        assert_eq!(merge_logs("{\"a\":1}\n", "{\"b\":1}\n", true), None);
+        assert_eq!(merge_logs("", "{\"b\":1}\n", true).map(|m| m.0).as_deref(), Some("{\"b\":1}\n"));
+        assert_eq!(merge_logs("{\"a\":1}\n{\"c\":1}\n", "{\"a\":1}\n", true).map(|m| m.0).as_deref(), Some("{\"a\":1}\n{\"c\":1}\n"));
     }
 }

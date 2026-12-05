@@ -156,6 +156,121 @@ fn target(logical: &str) -> Option<PathBuf> {
     Some(base.join(rel))
 }
 
+/// Where a file of the backup lives here (for `conflicts::resolve`).
+pub(super) fn target_of(logical: &str) -> Option<PathBuf> {
+    target(logical)
+}
+
+/// Write a file of the backup here as the user kept it (`conflicts::resolve`), under its writer's lock.
+pub(super) fn write_local(logical: &str, to: &Path, bytes: &[u8]) -> Result<()> {
+    let _lock = take_lock(logical).ok_or_else(|| anyhow!("Echo is busy with that file: try again in a moment"))?;
+    fs::create_dir_all(to.parent().ok_or_else(|| anyhow!("no folder"))?)?;
+    let bytes = if logical == "data/.echo/config.json" { with_machine_keys(bytes, to) } else { bytes.to_vec() };
+    if logical.starts_with("config/") {
+        write_private(to, &bytes)
+    } else {
+        Ok(paths::write_atomic(to, &bytes)?)
+    }
+}
+
+/// The file as both computers last agreed (the commit of the last pass, from git's history), when it is the one this
+/// computer has on record (`sha`).
+fn base_of(repo: &Path, keys: &Keys, commit: Option<&str>, blob: &str, logical: &str, sha_was: &str) -> Option<Vec<u8>> {
+    let b = git_bytes(repo, &["show", &format!("{}:{blob}", commit?)]).ok()?;
+    let (l, content) = keys.open_file(blob, &b)?;
+    (l == logical && sha(&content) == sha_was).then_some(content)
+}
+
+/// How a file changed on both computers is settled: (what this computer keeps, what the user decides, merged
+/// without a clash).
+struct Settled {
+    bytes: Vec<u8>,
+    clashes: Vec<conflicts::Clash>,
+}
+
+/// Settle a file changed on both: a thread's work merged event by event, a JSON file field by field against the version
+/// both last agreed on; what both changed differently, and any other file, is the user's (the main computer's shows).
+#[allow(clippy::too_many_arguments)]
+fn settle(logical: &str, base: Option<&[u8]>, ours: &[u8], theirs: &[u8], i_am_main: bool, me: &str, them_name: Option<&str>) -> Settled {
+    let clash = |kind: &'static str, path: Vec<String>, node: Option<String>, field: Option<String>, title: String, o: Value, t: Value| conflicts::Clash {
+        file: logical.to_string(), kind, path, node, field, title, ours: o, theirs: t, me: me.to_string(), them_name: them_name.map(str::to_owned), ours_shown: i_am_main, shown_sha: None,
+    };
+    let text = |b: &[u8]| String::from_utf8(b.to_vec()).map(Value::String).unwrap_or_else(|_| json!({ "too_large": true }));
+    if let Some(thread) = work_log(logical) {
+        if let Some((m, fc)) = crate::ledger::merge_logs(&String::from_utf8_lossy(theirs), &String::from_utf8_lossy(ours), i_am_main) {
+            let name = |node: &str| work_title(&m, node);
+            let clashes = fc.into_iter().map(|c| { let t = format!("Thread “{}” · {}", thread_name(thread), name(&c.node)); clash("work", vec![], Some(c.node), Some(c.field), t, c.ours, c.theirs) }).collect();
+            return Settled { bytes: m.into_bytes(), clashes };
+        }
+    } else if logical.ends_with(".json") {
+        let parse = |b: &[u8]| serde_json::from_slice::<Value>(b).ok();
+        let ours_cmp = if logical == "data/.echo/config.json" { without_machine_keys(ours).unwrap_or_else(|| ours.to_vec()) } else { ours.to_vec() };
+        if let (Some(b), Some(o), Some(t)) = (base.and_then(parse), parse(&ours_cmp), parse(theirs)) {
+            let (m, cs) = conflicts::merge_json(&b, &o, &t, i_am_main);
+            let title = conflicts::title_of(logical, Some(&m));
+            let clashes = cs.into_iter().map(|(p, o, t)| clash("field", p, None, None, title.clone(), o, t)).collect();
+            // Written in the order its keys were in: this computer's copy's, then the other's new ones.
+            let (oo, to) = (serde_json::from_slice::<conflicts::Ordered>(&ours_cmp).ok(), serde_json::from_slice::<conflicts::Ordered>(theirs).ok());
+            return Settled { bytes: conflicts::pretty_in_order(&m, oo.as_ref(), to.as_ref()).into_bytes(), clashes };
+        }
+    }
+    let title = match work_log(logical) {
+        Some(thread) => format!("Thread “{}” · its work (an item linked to another thread)", thread_name(thread)),
+        None => conflicts::title_of(logical, None),
+    };
+    let shown = if i_am_main { ours } else { theirs };
+    // This computer's side as it would be sealed (never its own settings or tokens).
+    let ours_sealed = sealed_form(logical, ours);
+    let mut c = clash("file", vec![], None, None, title, text(&ours_sealed), text(theirs));
+    c.shown_sha = Some(sha(&sealed_form(logical, shown)));
+    Settled { bytes: shown.to_vec(), clashes: vec![c] }
+}
+
+/// A file's bytes as they would be sealed: settings without their tokens and keys, the data folder's settings without
+/// this computer's own (as they are when they can't be read: nothing of them is lost).
+pub(super) fn sealed_form(logical: &str, bytes: &[u8]) -> Vec<u8> {
+    if logical.strip_prefix("config/").is_some_and(|r| KEYED.contains(&r)) {
+        return without_tokens(bytes).unwrap_or_default();
+    }
+    if logical == "data/.echo/config.json" {
+        return without_machine_keys(bytes).unwrap_or_else(|| bytes.to_vec());
+    }
+    bytes.to_vec()
+}
+
+/// Is a file of the backup a thread's work log?
+pub(super) fn is_work_log(logical: &str) -> bool {
+    work_log(logical).is_some()
+}
+
+/// The computer that last wrote `blob` in the repository as of `rev`, by its name (`Echo: <name> <day> <time>`).
+fn last_writer(repo: &Path, rev: Option<&str>, blob: &str) -> Option<String> {
+    let s = git(repo, &["log", "-1", "--format=%s", rev?, "--", blob]).ok()?;
+    let s = s.trim().strip_prefix("Echo: ")?;
+    let mut w: Vec<&str> = s.split(' ').collect();
+    (w.len() > 2).then(|| {
+        w.truncate(w.len() - 2);
+        w.join(" ")
+    })
+}
+
+/// A thread's name, for a conflict's title.
+fn thread_name(id: &str) -> String {
+    crate::projects::load(id).map(|p| p.name).unwrap_or_else(|_| id.to_string())
+}
+
+/// A node's latest title in a work log, for a conflict's title.
+fn work_title(log: &str, node: &str) -> String {
+    let mut title = node.to_string();
+    for e in log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let t = if e["type"] == "create" && e["id"] == node { e["fields"]["title"].as_str() } else if e["node"] == node { e["set"]["title"].as_str() } else { None };
+        if let Some(t) = t {
+            title = format!("“{t}”");
+        }
+    }
+    title
+}
+
 /// The lock Echo's writer of a file holds while it changes it: a thread's work, the threads' list, a call's meta.json.
 fn lock_of(logical: &str) -> Option<PathBuf> {
     let parts: Vec<&str> = logical.split('/').collect();
@@ -300,9 +415,12 @@ pub(super) fn root_of(sealed: &BTreeMap<String, String>) -> String {
 
 /// The manifest at `repo`: (its number, its root), or None when there is none.
 pub(super) fn read_manifest(repo: &Path, keys: &Keys) -> Result<Option<(u64, String)>> {
+    Ok(manifest_value(repo, keys)?.map(|v| (v["seq"].as_u64().unwrap_or(0), v["root"].as_str().unwrap_or("").to_string())))
+}
+
+fn manifest_value(repo: &Path, keys: &Keys) -> Result<Option<Value>> {
     let Ok(b) = fs::read(repo.join("manifest")) else { return Ok(None) };
-    let v: Value = keys.open("manifest", &b).and_then(|p| serde_json::from_slice(&p).ok()).ok_or_else(|| anyhow!("the repository's manifest isn't this key's: nothing taken"))?;
-    Ok(Some((v["seq"].as_u64().unwrap_or(0), v["root"].as_str().unwrap_or("").to_string())))
+    Ok(Some(keys.open("manifest", &b).and_then(|p| serde_json::from_slice(&p).ok()).ok_or_else(|| anyhow!("the repository's manifest isn't this key's: nothing taken"))?))
 }
 
 /// Fetch, and take the repository as it is there; the files it changed since the last pass (all of them for a first
@@ -367,7 +485,7 @@ pub(super) fn pass(remote: &str, first: Option<&First>) -> Result<Done> {
     collect(Root::Data, &home, Some(&config), &mut found, &mut left)?;
     collect(Root::Config, &config, Some(&home), &mut found, &mut left)?;
     let mut local: BTreeMap<String, Local> = found.into_iter().map(|(l, path, md, at)| (l, Local { path, size: md.len(), mtime: mtime(&md), mine: at == Place::Mine })).collect();
-    let (pulled, conflicts, merged, held) = take(&repo, &keys, &mut st, &mut local, &mut left, Taking { all_changes: &all_changes, first, my_area: &my_area, i_am_main })?;
+    let (pulled, conflicts, merged, held) = take(&repo, &keys, &mut st, &mut local, &mut left, Taking { all_changes: &all_changes, first, my_area: &my_area, i_am_main, me: &me.id, theirs: theirs.as_deref() })?;
     if !st.waiting.is_empty() {
         *left.entry("waiting for the next pass").or_default() += st.waiting.len() as u64;
     }
@@ -386,6 +504,9 @@ struct Taking<'a> {
     first: Option<&'a First>,
     my_area: &'a str,
     i_am_main: bool,
+    /// This computer's id, and the repository's commit taken (whose history names who last wrote a file).
+    me: &'a str,
+    theirs: Option<&'a str>,
 }
 
 /// Take what the others changed — and what waited from earlier passes: (taken, conflicts, work logs merged, the paths
@@ -403,6 +524,7 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
     let blob_of = |logical: &str, mine: bool| keys.blob(if mine { t.my_area } else { "shared" }, logical);
     let by_blob: HashMap<String, String> = st.files.iter().map(|(l, e)| (blob_of(l, e.mine), l.clone())).collect();
     let (mut pulled, mut conflicts, mut merged) = (0, 0, 0);
+    let commit = st.commit.clone();
     let mut held = std::collections::BTreeSet::new();
     let mut wait = |st: &mut State, blob: &str, logical: Option<&str>| {
         st.waiting.insert(blob.to_string());
@@ -462,49 +584,35 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
         let mut look_again = false;
         if here.as_deref() == Some(their_sha.as_str()) {
             // The same on both.
-        } else if changed_here && t.first.is_none() && work_log(&logical).is_some_and(|_| found_here.is_some()) {
-            // A thread's work log changed on both: one log of both computers' events (`ledger::merge_logs`), sent on.
+        } else if changed_here && t.first.is_none() && !logical.starts_with(&format!("data/.echo/{}/", conflicts::DIR)) {
+            // Changed on both: merged against the version both last agreed on; what both changed differently waits for
+            // the user (`conflicts`), the main computer's showing meanwhile.
             let ours = found_here.and_then(|l| fs::read(&l.path).ok()).unwrap_or_default();
-            let Some(both) = crate::ledger::merge_logs(&String::from_utf8_lossy(&theirs), &String::from_utf8_lossy(&ours)) else {
-                // Not two appends to one log: the main computer's copy, as for any file.
-                if t.i_am_main {
-                    conflicts += 1;
-                    set_aside(&at, &logical, &theirs);
-                    look_again = true;
-                } else {
-                    if !put(&logical, &to, &theirs, found_here)? {
-                        wait(st, blob, Some(&logical));
-                        continue;
-                    }
-                    conflicts += 1;
-                    set_aside(&at, &logical, &ours);
-                }
-                let md = fs::metadata(&to)?;
-                local.insert(logical.clone(), Local { path: to, size: md.len(), mtime: mtime(&md), mine: seeded });
-                let e = if look_again { Entry { size: u64::MAX, mtime: 0, sha: their_sha, mine: seeded } } else { Entry { size: md.len(), mtime: mtime(&md), sha: their_sha, mine: seeded } };
-                st.files.insert(logical, e);
-                continue;
-            };
-            if !put(&logical, &to, both.as_bytes(), found_here)? {
+            let was = base.as_ref().map(|b| b.sha.clone()).unwrap_or_default();
+            let agreed = base_of(repo, keys, commit.as_deref(), blob, &logical, &was);
+            let them_name = last_writer(repo, t.theirs, blob);
+            let s = settle(&logical, agreed.as_deref(), &ours, &theirs, t.i_am_main, t.me, them_name.as_deref());
+            if s.bytes != ours && !put(&logical, &to, &s.bytes, found_here)? {
                 wait(st, blob, Some(&logical));
                 continue;
             }
-            merged += 1;
-            look_again = true;
-        } else if changed_here && t.first.is_none() {
-            if t.i_am_main {
-                conflicts += 1;
-                set_aside(&at, &logical, &theirs);
-                look_again = true;
+            if s.clashes.is_empty() {
+                merged += 1;
             } else {
-                let ours = found_here.and_then(|l| fs::read(&l.path).ok()).unwrap_or_default();
-                if !put(&logical, &to, &theirs, found_here)? {
-                    wait(st, blob, Some(&logical));
-                    continue;
+                // The copy not shown is kept aside too (a large or binary one, a value too large for the record).
+                if !t.i_am_main {
+                    set_aside(&at, &logical, &ours);
+                } else if s.clashes.iter().any(|c| c.kind == "file") {
+                    set_aside(&at, &logical, &theirs);
                 }
-                conflicts += 1;
-                set_aside(&at, &logical, &ours);
+                conflicts += s.clashes.len();
+                for c in s.clashes {
+                    let (l, path) = conflicts::record(c)?;
+                    let md = fs::metadata(&path)?;
+                    local.insert(l, Local { path, size: md.len(), mtime: mtime(&md), mine: false });
+                }
             }
+            look_again = true;
         } else {
             let ours = found_here.filter(|_| here.is_some()).and_then(|l| fs::read(&l.path).ok());
             if !put(&logical, &to, &theirs, found_here)? {

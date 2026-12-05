@@ -374,6 +374,7 @@ pub fn view() -> Value {
         "this": me.as_ref().map(|c| json!({ "id": c.id, "name": c.name })),
         "main": g.main,
         "computers": g.computers,
+        "conflicts": conflicts::list(),
     })
 }
 
@@ -467,6 +468,11 @@ pub fn make_main() -> Result<Value> {
 
 /// Run git in `dir` as the user's own (their sign-in), never prompting; its output, or its error in its words.
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
+    git_bytes(dir, args).map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
+/// `git`, its output as bytes (a file as a commit held it).
+fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
     use crate::app::NoWindow as _;
     let mut c = Command::new("git").no_window();
     // No hooks, no signing, no filters (LFS) nor line-ending changes, no links: what the repository holds, as it is.
@@ -476,8 +482,8 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut child = c.spawn().map_err(|_| anyhow!("git isn't installed: install it (on a Mac, Xcode's command line tools: `xcode-select --install`), then try again"))?;
     let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
     let out_t = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = out.read_to_string(&mut s);
+        let mut s = Vec::new();
+        let _ = out.read_to_end(&mut s);
         s
     });
     let err_t = std::thread::spawn(move || {
@@ -705,8 +711,10 @@ pub fn start_scheduler() {
     });
 }
 
+pub use conflicts::{list as conflicts, resolve};
 pub use restore::restore;
 
+mod conflicts;
 mod restore;
 mod sync;
 
@@ -998,16 +1006,22 @@ mod tests {
         testenv::computer(&root, "b");
         let s = back_up().unwrap();
         assert_eq!((s["conflicts"].as_u64(), s["merged"].as_u64()), (Some(1), Some(1)), "{s}");
-        assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), r#"{"name":"studio's"}"#, "the main computer's copy");
+        let doc = |p: &str| serde_json::from_str::<Value>(&read(&paths::home().join(p))).unwrap();
+        assert_eq!(doc("projects/acme-ops/profile.json")["name"], "studio's", "the main computer's value shows");
         assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n{\"n\":\"b\"}\n", "a thread's work log keeps both computers' events");
-        let aside = all_bytes(&dir().join("conflicts"));
-        assert!(aside.iter().any(|(_, b)| b == br#"{"name":"laptop's"}"#), "the laptop's copy set aside: {aside:?}");
+        let waiting = conflicts();
+        assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+        let c = &waiting[0];
+        assert_eq!((c["kind"].as_str(), c["path"][0].as_str()), (Some("field"), Some("name")), "{c}");
+        let vals: Vec<(&str, &str, bool)> = c["values"].as_array().unwrap().iter().map(|v| (v["name"].as_str().unwrap(), v["value"].as_str().unwrap(), v["shown"] == true)).collect();
+        assert!(vals.contains(&("Laptop", "laptop's", false)) && vals.contains(&("Studio", "studio's", true)), "{vals:?}");
         let cfg = read(&paths::home().join(".echo/config.json"));
         assert!(cfg.contains("uk") && cfg.contains("\"use_gpu\": false"), "A's languages, B's own GPU setting: {cfg}");
         testenv::computer(&root, "a");
         back_up().unwrap();
         assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n{\"n\":\"b\"}\n", "the same log on both");
-        assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), r#"{"name":"studio's"}"#);
+        assert_eq!(serde_json::from_str::<Value>(&read(&paths::home().join("projects/acme-ops/profile.json"))).unwrap()["name"], "studio's");
+        assert_eq!(conflicts().as_array().unwrap().len(), 1, "the record reached the main computer too");
         assert_eq!(serde_json::from_str::<Value>(&read(&paths::home().join(".echo/config.json"))).unwrap()["use_gpu"], true, "A keeps its own");
     }
 
@@ -1122,6 +1136,105 @@ mod tests {
         let e = restore(&remote, &key, None, None, false, false).unwrap_err();
         assert!(format!("{e:#}").contains("Studio, the main one") && format!("{e:#}").contains("--new"), "{e:#}");
         assert!(fs::read_dir(paths::home().join("calls")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_json_file_merges_what_each_side_changed_and_clashes_only_where_both_changed_one_field_differently() {
+        let base = json!({"name": "Acme", "stage": "active", "people": {"owner": "Dana", "sponsor": "Ravi"}, "gone": 1});
+        let ours = json!({"name": "Acme", "stage": "wrap_up", "people": {"owner": "Jane", "sponsor": "Ravi"}, "gone": 1});
+        let theirs = json!({"name": "Acme Corp", "stage": "active", "people": {"owner": "Max", "sponsor": "Ravi"}});
+        let (m, c) = conflicts::merge_json(&base, &ours, &theirs, false);
+        assert_eq!(m, json!({"name": "Acme Corp", "stage": "wrap_up", "people": {"owner": "Max", "sponsor": "Ravi"}}), "each side's own change, theirs where both changed");
+        assert_eq!(c, vec![(vec!["people".to_string(), "owner".to_string()], json!("Jane"), json!("Max"))]);
+        assert_eq!(conflicts::merge_json(&base, &ours, &theirs, true).0["people"]["owner"], "Jane", "the main computer's value shows");
+    }
+
+    #[test]
+    fn a_merged_json_file_keeps_its_keys_in_the_order_they_were_in() {
+        let ours = r#"{"zeta":1,"alpha":{"z":true,"a":[{"y":1,"b":2}]},"mid":"x"}"#;
+        let theirs = r#"{"zeta":1,"alpha":{"z":true,"a":[{"y":1,"b":2}]},"mid":"y","beta":null}"#;
+        let (oo, to) = (serde_json::from_str::<conflicts::Ordered>(ours).unwrap(), serde_json::from_str::<conflicts::Ordered>(theirs).unwrap());
+        let (m, _) = conflicts::merge_json(&serde_json::from_str(ours).unwrap(), &serde_json::from_str(ours).unwrap(), &serde_json::from_str(theirs).unwrap(), false);
+        let out = conflicts::pretty_in_order(&m, Some(&oo), Some(&to));
+        let keys: Vec<&str> = out.lines().filter_map(|l| l.trim().strip_prefix('"').and_then(|r| r.split_once('"')).map(|(k, _)| k)).collect();
+        assert_eq!(keys, ["zeta", "alpha", "z", "a", "y", "b", "mid", "beta"], "{out}");
+        assert_eq!(serde_json::from_str::<Value>(&out).unwrap(), m, "the same document");
+        // A document already in sorted order comes out as Echo's own pretty writer gives it.
+        let sorted = json!({"a": [1, {"b": "x"}], "c": {}, "d": []});
+        assert_eq!(conflicts::pretty_in_order(&sorted, None, None), serde_json::to_string_pretty(&sorted).unwrap());
+    }
+
+    #[test]
+    fn a_change_made_on_two_computers_waits_for_the_users_choice_which_reaches_every_computer() {
+        let (_env, root) = testenv::folders("backup-resolve");
+        let (remote, key) = computer_a(&root);
+        put(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops","stage":"active","owner":"Dana"}"#);
+        put(&paths::home().join(".echo/me.md"), "Studio's notes\n");
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        // Different fields on each computer: merged, no question asked.
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops","stage":"wrap_up","owner":"Dana"}"#);
+        edit(&paths::home().join(".echo/me.md"), "Laptop's notes\n");
+        testenv::computer(&root, "a");
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme operations","stage":"active","owner":"Max"}"#);
+        edit(&paths::home().join(".echo/me.md"), "Studio's new notes\n");
+        back_up().unwrap();
+        testenv::computer(&root, "b");
+        let s = back_up().unwrap();
+        assert_eq!(s["conflicts"], 1, "only me.md, a whole text file: {s}");
+        let doc = serde_json::from_str::<Value>(&read(&paths::home().join("projects/acme-ops/profile.json"))).unwrap();
+        assert_eq!((doc["name"].as_str(), doc["stage"].as_str(), doc["owner"].as_str()), (Some("Acme operations"), Some("wrap_up"), Some("Max")), "{doc}");
+        // The user keeps both copies of the text, on the laptop.
+        let id = conflicts()[0]["id"].as_str().unwrap().to_string();
+        assert!(format!("{:#}", resolve(&id, "nobody").unwrap_err()).contains("Laptop"));
+        // The file changed again since: a choice made on the old copies is refused.
+        let shown_now = read(&paths::home().join(".echo/me.md"));
+        put(&paths::home().join(".echo/me.md"), "edited meanwhile\n");
+        assert!(format!("{:#}", resolve(&id, "both").unwrap_err()).contains("changed since"));
+        put(&paths::home().join(".echo/me.md"), &shown_now);
+        assert_eq!(resolve(&id, "both").unwrap().as_array().unwrap().len(), 0);
+        let both = read(&paths::home().join(".echo/me.md"));
+        assert!(both.contains("Laptop's notes") && both.contains("Studio's new notes") && both.contains("— from Studio —"), "{both}");
+        back_up().unwrap();
+        testenv::computer(&root, "a");
+        back_up().unwrap();
+        assert_eq!(read(&paths::home().join(".echo/me.md")), both, "the choice reached the main computer");
+        assert_eq!(conflicts().as_array().unwrap().len(), 0, "and the record is gone there too");
+        let doc = serde_json::from_str::<Value>(&read(&paths::home().join("projects/acme-ops/profile.json"))).unwrap();
+        assert_eq!(doc["stage"], "wrap_up", "the laptop's own change reached the main computer");
+    }
+
+    #[test]
+    fn a_tasks_field_set_on_two_computers_waits_and_the_users_choice_is_their_own_edit_everywhere() {
+        let (_env, root) = testenv::folders("backup-work-clash");
+        let (remote, key) = computer_a(&root);
+        let p = crate::projects::create("Aurora", None, None).unwrap();
+        crate::ledger::ensure_first_epic(&crate::ledger::Ledger::of(&p.id).unwrap()).unwrap();
+        let story = crate::ledger::human_event(&p.id, &json!({"op": "create", "kind": "story", "title": "Single sign-on", "parent": "E01", "ac": ["SAML works", "Users log in"]})).unwrap();
+        let task = crate::ledger::human_event(&p.id, &json!({"op": "create", "kind": "task", "title": "Send the SAML config", "parent": story["id"], "internal_owner": "Me"})).unwrap();
+        let t = task["id"].as_str().unwrap().to_string();
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        crate::ledger::human_event(&p.id, &json!({"op": "edit", "node": t, "set": {"due": "2026-12-12"}})).unwrap();
+        testenv::computer(&root, "a");
+        crate::ledger::human_event(&p.id, &json!({"op": "edit", "node": t, "set": {"due": "2026-12-10"}})).unwrap();
+        back_up().unwrap();
+        testenv::computer(&root, "b");
+        let s = back_up().unwrap();
+        assert_eq!(s["conflicts"], 1, "{s}");
+        let due = || crate::ledger::fold(&crate::ledger::Ledger::of(&p.id).unwrap()).unwrap().nodes[&t].due.clone();
+        assert_eq!(due().as_deref(), Some("2026-12-10"), "the main computer's date shows meanwhile");
+        let c = conflicts()[0].clone();
+        assert_eq!((c["kind"].as_str(), c["field"].as_str()), (Some("work"), Some("due")), "{c}");
+        assert!(c["title"].as_str().unwrap().contains("Aurora") && c["title"].as_str().unwrap().contains("Send the SAML config"), "{c}");
+        assert!(c["values"].as_array().unwrap().iter().any(|v| v["name"] == "Studio" && v["shown"] == true), "named after who wrote it: {c}");
+        resolve(c["id"].as_str().unwrap(), "Laptop").unwrap();
+        assert_eq!(due().as_deref(), Some("2026-12-12"), "the user's choice, as their own edit");
+        back_up().unwrap();
+        testenv::computer(&root, "a");
+        back_up().unwrap();
+        assert_eq!(due().as_deref(), Some("2026-12-12"), "on the main computer too");
+        assert!(conflicts().as_array().unwrap().is_empty());
     }
 
     #[test]

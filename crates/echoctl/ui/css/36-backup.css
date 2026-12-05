@@ -1,3 +1,12 @@
 /* Settings → Backup (`36-backup.js`). */
 .set-in.bk-remote { width: 320px; }
 .bk-key { display: inline-block; margin-top: 6px; padding: 4px 8px; border-radius: 6px; background: var(--surface-2, var(--surface)); font-family: var(--mono); font-size: 12px; user-select: all; word-break: break-all; }
+/* "Changed on two computers" (Settings → Backup & sync, Today's Needs you now). */
+.bk-cf { padding: 10px 12px; border-top: 1px solid var(--line); }
+.bk-cf:first-child { border-top: none; }
+.bk-cf-vals { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; margin: 6px 0; }
+.bk-cf-v { border: 1px solid var(--line); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.bk-cf-v.shown { border-color: var(--accent); }
+.bk-cf-t { font-size: 12.5px; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.bk-cfs.bk-in-settings { margin: 16px 0; }
+.bk-cf-a { display: flex; gap: 6px; }
