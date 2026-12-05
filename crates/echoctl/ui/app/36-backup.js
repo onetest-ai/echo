@@ -18,8 +18,8 @@ const BackupView = (() => {
   function last(s, now = new Date()) {
     if (!s || !s.at) return { ok: null, text: 'Not backed up yet.', left: '', held: '' }
     if (!s.ok) return { ok: false, text: `Failed ${when(s.at, now)}: ${s.error || 'no reason given'}`, left: '', held: '' }
-    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = Number(s.conflicts || 0)
-    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, clash && `${n(clash)} changed on two computers (the other copy kept in the backup folder)`].filter(Boolean)
+    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = Number(s.conflicts || 0), both = Number(s.merged || 0)
+    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, both && `${n(both)} thread${both === 1 ? '' : 's'}' work changed on two computers, kept from both`, clash && `${n(clash)} changed on two computers (the other copy kept in the backup folder)`].filter(Boolean)
     const text = `${when(s.at, now)} · ${n(s.files)} file${s.files === 1 ? '' : 's'}, ${did.length ? did.join(', ') : 'nothing changed'}`
     const left = Object.entries(s.left_out || {}).filter(([, c]) => c > 0).map(([k, c]) => `${n(c)} ${WHY[k] ? WHY[k][c === 1 ? 0 : 1] : k}`).join(', ')
     const held = Number(s.held_deletions || 0)
