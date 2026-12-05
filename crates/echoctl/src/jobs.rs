@@ -110,6 +110,13 @@ pub const JOBS: &[Job] = &[
         fields: &[num("every", "Every (minutes)", 1, 1440, 5), num("per_pass", "Documents a pass", 1, 200, 30), night(false), model_field("the profile's minutes model")],
     },
     Job {
+        id: "backup",
+        name: "Backup",
+        what: "Encrypts what changed in your data folder and settings on this computer and pushes it to your backup repository (no audio, no sign-ins)",
+        to: "Your backup repository",
+        fields: &[num("every", "Every (hours)", 1, 168, 24)],
+    },
+    Job {
         id: "live_notes",
         name: "Live notes",
         what: "Keeps a running summary during a call",
@@ -531,6 +538,7 @@ fn enabled(id: &str) -> bool {
         "brain_reader" => crate::intake::enabled() && crate::intake::settings().auto(),
         #[cfg(not(feature = "intake"))]
         "brain_reader" => false,
+        "backup" => crate::backup::remote().is_some(),
         _ => true,
     }
 }
@@ -555,6 +563,7 @@ fn schedule(id: &str) -> Value {
         "needs" | "prep" => (crate::plugins::routines::every_words(number(id, "every")), "timer"),
         "brain_reader" => (format!("{} · {} a pass", crate::plugins::routines::every_words(number(id, "every")), number(id, "per_pass")), "timer"),
         "fetch" => (format!("{} a source", crate::plugins::routines::every_words(number(id, "every"))), "timer"),
+        "backup" => (crate::plugins::routines::every_words(number(id, "every") * 60), "timer"),
         "minutes" => (format!("{} min after a call", number(id, "delay")), "event"),
         "live_notes" => (format!("Every {} s during a call", number(id, "every_s")), "event"),
         _ => (next_words(id).map(|w| w[..1].to_uppercase() + &w[1..]).unwrap_or_default(), "event"),

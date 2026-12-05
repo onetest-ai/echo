@@ -7,6 +7,7 @@ mod app;
 mod apps;
 mod attention;
 mod audio;
+mod backup;
 #[cfg(any(target_os = "macos", windows))]
 mod ax;
 mod calendar;
@@ -236,6 +237,12 @@ enum Cmd {
     Ai {
         #[command(subcommand)]
         cmd: Option<cli::app::AiCmd>,
+    },
+    /// The encrypted backup of the data folder and settings to a git repository of yours: `echoctl backup set <repository>`,
+    /// `now`, `status`, `key` (the recovery key), `restore <repository>` on a new computer
+    Backup {
+        #[command(subcommand)]
+        cmd: Option<cli::backup::BackupCmd>,
     },
     /// Echo's own background jobs: list them (JSON), or tune one — how often it runs, its night pause, its model:
     /// `echoctl jobs set needs every=10 night=off model=haiku` (`key=` its default), `echoctl jobs set night from=22:30 to=07:00`
@@ -917,6 +924,7 @@ fn main() -> Result<()> {
         Cmd::Calendar { cmd } => cli::calendar::calendar(cmd),
         Cmd::Notes { call, wait, auto, session: _, profile, without_policy } => cli::calls::notes(call, wait, auto, profile, without_policy),
         Cmd::Ai { cmd } => cli::app::ai(cmd),
+        Cmd::Backup { cmd } => cli::backup::backup(cmd),
         Cmd::Jobs { cmd } => {
             let v = match cmd {
                 None | Some(JobsCmd::List) => jobs::list(),

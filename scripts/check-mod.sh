@@ -18,6 +18,7 @@ node crates/echoctl/ui/calendar-dates.test.mjs
 node crates/echoctl/ui/schedule-mark.test.mjs
 # The window's workbench: activities, call tabs, calendar actions, and where panel views go.
 node crates/echoctl/ui/workbench.test.mjs
+node crates/echoctl/ui/backup-view.test.mjs
 # Which handler a click runs: the nearest element a handler matches, then the first handler that holds (clickFor).
 node crates/echoctl/ui/clicks.test.mjs
 # A plugin's ctx.ui.copy: only with the user's activation, fails closed (copyAllowed).

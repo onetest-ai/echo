@@ -2,6 +2,7 @@
 //! `Cmd` and its dispatch stay in `main.rs`.
 
 pub mod app;
+pub mod backup;
 #[cfg(feature = "intake")]
 pub mod intake;
 pub mod calendar;
