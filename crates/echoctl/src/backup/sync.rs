@@ -598,7 +598,9 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
             }
             // Merged: both computers' changes kept, a field waiting for the user or not.
             let same = |a: &[u8], b: &[u8]| a == b || matches!((serde_json::from_slice::<Value>(a), serde_json::from_slice::<Value>(b)), (Ok(x), Ok(y)) if x == y);
-            if s.clashes.is_empty() || (!same(&s.bytes, &ours) && !same(&s.bytes, &theirs)) {
+            // This computer's own settings in config.json aren't in the settled copy.
+            let ours_shared = if logical == "data/.echo/config.json" { without_machine_keys(&ours).unwrap_or_else(|| ours.clone()) } else { ours.clone() };
+            if s.clashes.is_empty() || (!same(&s.bytes, &ours_shared) && !same(&s.bytes, &theirs)) {
                 merged += 1;
             }
             if !s.clashes.is_empty() {

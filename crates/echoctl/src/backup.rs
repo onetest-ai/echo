@@ -1183,6 +1183,21 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_clash_on_the_main_computer_keeps_only_its_side_and_is_not_counted_as_merged() {
+        let (_env, root) = testenv::folders("backup-merged-config");
+        let (remote, key) = computer_a(&root);
+        put(&paths::home().join(".echo/config.json"), r#"{"languages":["en"],"use_gpu":true}"#);
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        edit(&paths::home().join(".echo/config.json"), r#"{"languages":["en","uk"]}"#);
+        back_up().unwrap();
+        testenv::computer(&root, "a");
+        edit(&paths::home().join(".echo/config.json"), r#"{"languages":["en","ru"],"use_gpu":true}"#);
+        let s = back_up().unwrap();
+        assert_eq!((s["conflicts"].as_u64(), s["merged"].as_u64()), (Some(1), Some(0)), "only the main computer's side kept: {s}");
+    }
+
+    #[test]
     fn a_change_made_on_two_computers_waits_for_the_users_choice_which_reaches_every_computer() {
         let (_env, root) = testenv::folders("backup-resolve");
         let (remote, key) = computer_a(&root);
