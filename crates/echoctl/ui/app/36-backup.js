@@ -80,7 +80,8 @@ function backupSettings() {
   const d = BK.data
   // Settings draws again every few seconds: read again then, often while a backup runs.
   if (Date.now() - BK.at > (d && (d.running || BK.asked) ? 1500 : 5000)) loadBackup()
-  if (!d) return `<div class="skeleton" style="padding:20px">${'<i></i>'.repeat(4)}</div>`
+  const head = '<h2>Backup &amp; sync</h2><p class="set-lead">An encrypted copy of Echo in a git repository of yours, shared by your computers so Echo is the same on each.</p>'
+  if (!d) return `${head}<div class="skeleton" style="padding:20px">${'<i></i>'.repeat(4)}</div>`
   const busy = d.running || BK.asked
   const typed = BK.typed != null ? BK.typed : d.remote || ''
   const repo = `<input class="set-in bk-remote" data-bk-remote value="${esc(typed)}" placeholder="https://github.com/you/echo-backup.git" aria-label="Backup repository">`
@@ -94,7 +95,7 @@ function backupSettings() {
   const list = BackupView.computers(d)
   const iAmMain = list.some((c) => c.me && c.main)
   const rows = list.map((c) => setRow(`${esc(c.name)}${c.main ? ' <span class="tag">Main</span>' : ''}`, esc(c.sub), c.me && !c.main ? `<button class="btn" data-bk-main${busy ? ' disabled' : ''}>Make this the main computer</button>` : ''))
-  return setCard('Backup & sync', [
+  return head + setCard('', [
     setRow('Repository', 'An empty, private git repository made for this: GitHub, GitLab, or a folder on another disk. Git on this computer pushes to it with your own sign-in. Your other computers join it with the same recovery key.', repo),
     setRow('Last sync', `${lastSub}${d.remote ? `<br>Echo syncs every ${esc(String(d.every_minutes || 10))} minutes while it runs.` : ''}`, now),
     ...(l.held ? [setRow('<span class="warn">⚠</span> Files gone here', `${esc(l.held)} Put them back if that wasn't you; they're kept in the backup until you say so.`, `<button class="btn" data-bk-allow${busy ? ' disabled' : ''}>Remove them everywhere</button>`)] : []),
