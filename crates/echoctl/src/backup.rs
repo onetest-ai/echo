@@ -1,18 +1,28 @@
-//! The backup: Echo's data folder and its per-computer settings, sealed file by file on this computer and pushed to a
-//! git repository the user names, so a reinstalled or new computer gets them back with the recovery key.
+//! Backup and sync: Echo's data folder and settings, sealed file by file on this computer and pushed to a git
+//! repository the user names. One computer backs up there; several share it and stay the same.
 //!
 //! - What goes: every file of the data folder and the config dir but what `left_out` names — audio and video, speech
-//!   models, indexes rebuilt from their sources, locks and working files, sign-ins and tokens (`ai.json` goes without
-//!   its tokens: `without_tokens`), and this backup's own folder.
-//! - How: each file is sealed with XChaCha20-Poly1305 under a key derived from the user's recovery key, its path the
-//!   associated data, and stored under a name derived from its path (`files/<2>/<38>`): the repository shows neither
-//!   names nor text. The list of files (`manifest`), sealed too, gives each one's path, size, time and hash; a file
-//!   unchanged since the last backup keeps its sealed copy as it is, so git stores only what changed.
-//! - Where: `<config dir>/backup/` — `settings.json` (the repository), `key` (owner-only), `status.json` (the last
-//!   backup), `repo/` (the clone pushed). Git runs as the user's own, with their sign-in, never prompting.
-//! - When: `echoctl backup now`, Settings → Backup's Back up now, and Echo's job `backup` (every 24 hours by default).
-//! - Restore: `echoctl backup restore <repository>` with the key, before Echo runs, into a data folder with no calls or
-//!   threads yet; every file checked before any is written.
+//!   models, indexes rebuilt from their sources, locks and working files, sign-ins and tokens (`ai.json` and
+//!   `brain.json` go without their tokens: `without_tokens`), and this backup's own folder.
+//! - Shared or a computer's own (`place`): the data folder and the settings every computer keeps alike (plugins,
+//!   dashboards, the Today layout, the jobs' settings) are shared — `shared/`; the rest of the config dir (AI profiles,
+//!   the window, …) and what one running Echo keeps for itself (its heartbeat, sessions, a call's minutes run and
+//!   transcription markers) are that computer's own — `computers/<id>/`.
+//! - How: each file is sealed with XChaCha20-Poly1305 under a key derived from the user's recovery key — its path
+//!   inside, the place it is kept the associated data — and kept under a name derived from its path
+//!   (`<area>/<2>/<38>`): the repository shows neither names nor text, and git merges what two computers changed file by
+//!   file. `group` (sealed) names the main computer; `computers/<id>/info` (sealed) each computer's name and last sync.
+//! - A pass (`sync::pass`): fetch, take what the others changed (a file changed on both: a `.jsonl` log merged line by
+//!   line, else the main computer's copy wins and the other is set aside in `backup/conflicts/`), then push what changed
+//!   here. A file unchanged keeps its sealed copy as it is.
+//! - The main computer runs the jobs that read mail, chats and calendars or write for everyone (`runs_shared_jobs`);
+//!   a call that came from another computer gets no automatic minutes here (`from_elsewhere`).
+//! - Where: `<config dir>/backup/` — `settings.json` (the repository), `key` (owner-only), `computer.json` (this
+//!   computer's id and name), `state.json` (what the last pass left), `group.json` (the computers, the main one),
+//!   `status.json` (the last pass), `repo/` (the clone). Git runs as the user's own, with their sign-in, never prompting.
+//! - When: `echoctl backup now`, Settings → Backup & sync's Sync now, and Echo's job `backup` (every 10 minutes by
+//!   default).
+//! - Restore or join: `echoctl backup restore <repository>` (`restore`) with the key, before Echo runs.
 
 use crate::paths;
 use anyhow::{anyhow, bail, Context, Result};
@@ -39,11 +49,11 @@ const KEY_PREFIX: &str = "echo-backup-1-";
 const FILE_MAX: u64 = 50 << 20;
 /// One git command at most (a first push of a large data folder is the longest).
 const GIT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-/// A failed backup is tried again after this long, however long the job waits between backups.
-const RETRY: Duration = Duration::from_secs(60 * 60);
-const README: &str = "# Echo backup\n\nAn encrypted backup of an Echo setup: its data folder and settings, sealed file by file with \
-the owner's recovery key. Nothing here can be read without that key.\n\nRestore on a computer without Echo's data yet, before Echo \
-runs: `echoctl backup restore <this repository's address>`.\n";
+/// The file that marks a call folder as come from another computer (never synced).
+const SYNCED: &str = ".synced";
+const README: &str = "# Echo backup\n\nAn encrypted backup of an Echo setup, shared by the owner's computers: its data folder and \
+settings, sealed file by file with the owner's recovery key. Nothing here can be read without that key.\n\nRestore or join on \
+another computer, before Echo runs there: `echoctl backup restore <this repository's address>`.\n";
 
 fn dir() -> PathBuf {
     paths::config_dir().join("backup")
@@ -89,8 +99,23 @@ fn left_out(root: Root, rel: &str) -> Option<&'static str> {
     if name.contains(".sqlite") || name.ends_with(".db") {
         return Some("index");
     }
+    // What one running Echo keeps for itself — its heartbeat, sessions, events, log, health, calendar, armed
+    // recordings, a call's minutes run, claim and transcription marker, a call's mark of coming from another
+    // computer: never backed up nor shared (on another computer it would be "recovered", or record a call).
+    if root == Root::Data {
+        const RUNNING: [&str; 20] = [
+            ".echo/watch.json", ".echo/sessions.json", ".echo/session-history.json", ".echo/plugin-events.jsonl", ".echo/claude-versions", ".echo/ax",
+            ".echo/agenda.json", ".echo/calendar-failed.json", ".echo/series-armed.json", ".echo/armed.json", ".echo/scheduled.json", ".echo/events.jsonl",
+            ".echo/events.1.jsonl", ".echo/app.log", ".echo/health.json", ".echo/quit.asking", ".echo/quit.cancelled", ".echo/attention.json", "bin", ".echo/app.log.1",
+        ];
+        let in_call = low.starts_with("calls/") && low.matches('/').count() >= 2;
+        let call_state = in_call && (["notes-run.json", ".claimed", ".notes-before-run.md", ".actions-before-run.json", SYNCED, ".transcribing"].contains(&name) || name.starts_with("actions.new"));
+        if RUNNING.iter().any(|p| under(p)) || call_state {
+            return Some("this computer's");
+        }
+    }
     let skip: &[(&str, &str)] = match root {
-        Root::Data => &[(".echo/trash", "trash"), (".echo/models", "speech model"), (".echo/plugins/.runs", "working file"), ("recall/intake/facts.bak", "index")],
+        Root::Data => &[(".echo/trash", "trash"), (".echo/sync-removed", "trash"), (".echo/models", "speech model"), (".echo/plugins/.runs", "working file"), ("recall/intake/facts.bak", "index")],
         Root::Config => &[
             ("backup", "the backup itself"),
             ("jobs-runs/backup.jsonl", "the backup itself"),
@@ -114,8 +139,35 @@ fn left_out(root: Root, rel: &str) -> Option<&'static str> {
     skip.iter().find(|(p, _)| under(p)).map(|(_, why)| *why)
 }
 
+/// Where a file that goes is kept: shared by every computer, or this computer's own.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Place {
+    Shared,
+    Mine,
+}
+
+/// Where the file of `root` at `rel` goes, or None when it stays out (`left_out`).
+fn place(root: Root, rel: &str) -> Option<Place> {
+    left_out(root, rel).is_none().then_some(())?;
+    let low = rel.to_lowercase();
+    let name = low.rsplit('/').next().unwrap_or("");
+    let under = |p: &str| low == p || low.starts_with(&format!("{p}/"));
+    let _ = name;
+    let shared = match root {
+        // The data folder is everyone's (what a running Echo keeps for itself stays out: `left_out`).
+        Root::Data => true,
+        // The settings every computer keeps alike; the rest of the config dir is this computer's.
+        Root::Config => ["plugins.json", "dashboards", "today-layout.json", "jobs.json"].iter().any(|p| under(p)) || (under("plugins") && !under("plugins/grants")),
+    };
+    Some(if shared { Place::Shared } else { Place::Mine })
+}
+
 /// Settings files that may hold a key or token beside what they set: backed up with those taken out (`without_tokens`).
 const KEYED: [&str; 2] = ["ai.json", "brain.json"];
+
+/// The settings in the data folder's `config.json` that belong to one computer (its speech model and GPU, its window,
+/// its folders and calendar command, its capture): never shared, each computer keeps its own (`sync::content`).
+const MACHINE_KEYS: [&str; 13] = ["model", "use_gpu", "hide_dock_icon", "own_title_bar", "calendar_command", "notes_in", "drafts", "onedrive", "echo_cancel", "follow_app_mute", "capture_ui", "capture_chat", "capture_frames"];
 
 /// A settings file as backed up: every `token`, `key` and `api_key` in it taken out (signed in again after a restore).
 fn without_tokens(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -157,12 +209,28 @@ impl Keys {
         Keys { seal: XChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&derive(master, "echo backup: seal"))), name: derive(master, "echo backup: name") }
     }
 
-    /// Where the file at `logical` (`data/…`, `config/…`) is kept in the repository.
-    fn blob(&self, logical: &str) -> String {
+    /// Where the file at `logical` (`data/…`, `config/…`) is kept in the repository, under `area` (`shared`,
+    /// `computers/<id>`).
+    fn blob(&self, area: &str, logical: &str) -> String {
         let mut m = <HmacSha as Mac>::new_from_slice(&self.name).expect("any key length");
         m.update(logical.as_bytes());
         let h: String = m.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
-        format!("files/{}/{}", &h[..2], &h[2..40])
+        format!("{area}/{}/{}", &h[..2], &h[2..40])
+    }
+
+    /// A file sealed for `blob`: its path inside, then its bytes.
+    fn seal_file(&self, blob: &str, logical: &str, content: &[u8]) -> Result<Vec<u8>> {
+        self.seal(blob, &[logical.as_bytes(), b"\n", content].concat())
+    }
+
+    /// The path and bytes sealed at `blob`, or None when this key didn't seal them there or the path inside isn't the
+    /// one `blob` is named by.
+    fn open_file(&self, blob: &str, bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+        let plain = self.open(blob, bytes)?;
+        let at = plain.iter().position(|b| *b == b'\n')?;
+        let logical = String::from_utf8(plain[..at].to_vec()).ok()?;
+        let (area, _) = blob.rsplit_once('/')?.0.rsplit_once('/')?;
+        (self.blob(area, &logical) == blob).then(|| (logical, plain[at + 1..].to_vec()))
     }
 
     fn seal(&self, aad: &str, plain: &[u8]) -> Result<Vec<u8>> {
@@ -270,10 +338,16 @@ pub fn set_remote(r: Option<&str>) -> Result<Value> {
         key()?;
     }
     fs::create_dir_all(dir())?;
-    paths::write_atomic(&dir().join("settings.json"), &serde_json::to_vec_pretty(&json!({ "remote": r }))?)?;
-    if r.is_none() {
+    // Another repository, or none: what the last pass left is forgotten (the next one compares file by file). The same
+    // one set again: started over from this data folder, an older backup put back still refused (`State::forget`).
+    if r.map(str::to_owned) != remote() {
         let _ = fs::remove_dir_all(repo_dir());
+        let _ = fs::remove_file(dir().join("state.json"));
+        let _ = fs::remove_file(dir().join("group.json"));
+    } else if r.is_some() {
+        sync::State::forget();
     }
+    paths::write_atomic(&dir().join("settings.json"), &serde_json::to_vec_pretty(&json!({ "remote": r }))?)?;
     Ok(view())
 }
 
@@ -286,15 +360,107 @@ fn running() -> bool {
     fs::read_to_string(dir().join("run.pid")).ok().and_then(|s| s.trim().parse().ok()).is_some_and(crate::app::process_alive)
 }
 
-/// What Settings → Backup and `echoctl backup status` show (never the key).
+/// What Settings → Backup & sync and `echoctl backup status` show (never the key): the repository, the last pass, the
+/// computers sharing it, which is the main one and which is this one.
 pub fn view() -> Value {
+    let g = group();
+    let me = computer().ok();
     json!({
         "remote": remote(),
         "key_made": stored_key().is_some(),
         "running": running(),
-        "every_hours": crate::jobs::number("backup", "every"),
+        "every_minutes": crate::jobs::number("backup", "every"),
         "last": status(),
+        "this": me.as_ref().map(|c| json!({ "id": c.id, "name": c.name })),
+        "main": g.main,
+        "computers": g.computers,
     })
+}
+
+// ── this computer and the others ─────────────────────────────────────────────────────────────
+
+/// This computer in the group: a random id of its own, and its name.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct Computer {
+    id: String,
+    name: String,
+}
+
+/// This computer's name as its system gives it.
+fn computer_name() -> String {
+    #[cfg(windows)]
+    let n = std::env::var("COMPUTERNAME").unwrap_or_default();
+    #[cfg(not(windows))]
+    let n = {
+        use crate::app::NoWindow as _;
+        let mac = Command::new("scutil").no_window().args(["--get", "ComputerName"]).output().ok().filter(|o| o.status.success());
+        let host = || Command::new("hostname").no_window().output().ok().filter(|o| o.status.success());
+        mac.or_else(host).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+    };
+    let n: String = n.chars().filter(|c| !c.is_control()).take(64).collect();
+    if n.is_empty() { "This computer".into() } else { n }
+}
+
+/// This computer's id and name, made the first time.
+fn computer() -> Result<Computer> {
+    if let Some(c) = fs::read(dir().join("computer.json")).ok().and_then(|b| serde_json::from_slice::<Computer>(&b).ok()).filter(|c| valid_id(&c.id)) {
+        return Ok(c);
+    }
+    let mut b = [0u8; 8];
+    getrandom::fill(&mut b).map_err(|e| anyhow!("no randomness: {e}"))?;
+    let c = Computer { id: hex(&b), name: computer_name() };
+    set_computer(&c)?;
+    Ok(c)
+}
+
+fn set_computer(c: &Computer) -> Result<()> {
+    fs::create_dir_all(dir())?;
+    Ok(paths::write_atomic(&dir().join("computer.json"), &serde_json::to_vec_pretty(c)?)?)
+}
+
+/// A computer's id as Echo makes them: 16 hex digits.
+fn valid_id(id: &str) -> bool {
+    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The computers sharing the repository as the last pass saw them, and the main one.
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug)]
+struct Group {
+    main: Option<String>,
+    #[serde(default)]
+    computers: Vec<Value>,
+}
+
+fn group() -> Group {
+    fs::read(dir().join("group.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// Does this computer run the jobs that read mail, chats and calendars and write for every computer (the thread sync,
+/// the fetch, Needs you now, prep, Intake's reading, plugins' routines)? Yes without a repository, as the main
+/// computer, or while no computer is main yet.
+pub fn runs_shared_jobs() -> bool {
+    if remote().is_none() {
+        return true;
+    }
+    match group().main {
+        None => true,
+        Some(m) => computer().is_ok_and(|c| c.id == m),
+    }
+}
+
+/// Did the call in `dir` come from another computer (its minutes are that computer's to write)?
+pub fn from_elsewhere(dir: &Path) -> bool {
+    dir.join(SYNCED).exists()
+}
+
+/// Make this computer the main one: it runs the shared jobs from its next pass, the others stop.
+pub fn make_main() -> Result<Value> {
+    not_in_run()?;
+    let me = computer()?;
+    remote().ok_or_else(|| anyhow!("no repository is set: `echoctl backup set <repository>` or Settings → Backup & sync"))?;
+    fs::create_dir_all(dir())?;
+    paths::write_atomic(&dir().join("make-main"), me.id.as_bytes())?;
+    back_up()
 }
 
 // ── git ──────────────────────────────────────────────────────────────────────────────────────
@@ -303,7 +469,9 @@ pub fn view() -> Value {
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     use crate::app::NoWindow as _;
     let mut c = Command::new("git").no_window();
-    c.arg("-C").arg(dir).args(["-c", "core.hooksPath=", "-c", "commit.gpgsign=false"]).args(args);
+    // No hooks, no signing, no filters (LFS) nor line-ending changes, no links: what the repository holds, as it is.
+    let off = ["-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-c", "core.symlinks=false", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"];
+    c.arg("-C").arg(dir).args(off).args(args);
     c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(|_| anyhow!("git isn't installed: install it (on a Mac, Xcode's command line tools: `xcode-select --install`), then try again"))?;
     let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
@@ -351,10 +519,9 @@ fn open_repo(remote: &str, keys: &Keys) -> Result<PathBuf> {
     let tmp = dir().join("clone.tmp");
     clone(remote, &tmp)?;
     let theirs = repo_entries(&tmp);
-    let ok = match read_manifest(&tmp, keys) {
-        Ok(Some(_)) => true,
-        Ok(None) => theirs.iter().all(|n| n == "README.md" || n == ".gitattributes"),
-        Err(_) => false,
+    let ok = match fs::read(tmp.join("group")) {
+        Ok(b) => keys.open("group", &b).is_some(),
+        Err(_) => theirs.iter().all(|n| n == "README.md" || n == ".gitattributes"),
     };
     if !ok {
         let _ = fs::remove_dir_all(&tmp);
@@ -365,15 +532,24 @@ fn open_repo(remote: &str, keys: &Keys) -> Result<PathBuf> {
 }
 
 /// Clone `remote` to `to` with links checked out as plain files; refused when the repository holds a link or a
-/// submodule (a backup never does: one in it could point anywhere on this computer).
+/// submodule (`no_links`).
 fn clone(remote: &str, to: &Path) -> Result<()> {
     let _ = fs::remove_dir_all(to);
     let to_s = to.to_string_lossy().into_owned();
     git(&dir(), &["clone", "--quiet", "-c", "core.symlinks=false", "--", remote, &to_s])
         .map_err(|e| anyhow!("{e:#} — check the address and that git on this computer can reach it (`git clone {remote}`)"))?;
-    let odd = git(to, &["ls-files", "--stage"])?.lines().any(|l| l.starts_with("120000") || l.starts_with("160000"));
-    if odd {
+    if let Err(e) = no_links(to, "HEAD") {
         let _ = fs::remove_dir_all(to);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Refused when the commit `rev` holds a link or a submodule: a backup never does, and one could point anywhere on this
+/// computer. (An empty repository has no commit: nothing to refuse.)
+fn no_links(repo: &Path, rev: &str) -> Result<()> {
+    let Ok(tree) = git(repo, &["ls-tree", "-r", rev]) else { return Ok(()) };
+    if tree.lines().any(|l| l.starts_with("120000") || l.starts_with("160000")) {
         bail!("that repository holds links or submodules, which an Echo backup never does: use an empty repository made for it");
     }
     Ok(())
@@ -383,43 +559,29 @@ fn repo_entries(repo: &Path) -> Vec<String> {
     fs::read_dir(repo).map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != ".git").collect()).unwrap_or_default()
 }
 
-// ── the manifest ─────────────────────────────────────────────────────────────────────────────
-
-/// A file as the last backup left it: its size, modification time (ns), SHA-256 of what was sealed.
-#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
-struct Entry {
-    size: u64,
-    mtime: i128,
-    sha: String,
-}
-
-type Manifest = BTreeMap<String, Entry>;
-
-/// The manifest in `repo`: None when there is none, an error when this key can't open it.
-fn read_manifest(repo: &Path, keys: &Keys) -> Result<Option<Manifest>> {
-    let Ok(bytes) = fs::read(repo.join("manifest")) else { return Ok(None) };
-    let plain = keys.open("manifest", &bytes).ok_or_else(|| anyhow!("this recovery key doesn't open that backup"))?;
-    let v: Value = serde_json::from_slice(&plain)?;
-    Ok(Some(serde_json::from_value(v["files"].clone())?))
-}
-
 // ── backing up ───────────────────────────────────────────────────────────────────────────────
 
-/// Every file of `root` at `base` that goes, by its path in the backup; what was left out, counted by why.
-/// A file that goes: its path in the backup, where it is, its metadata.
-type Found = (String, PathBuf, fs::Metadata);
+/// A file that goes: its path in the backup, where it is, its metadata, where it is kept.
+type Found = (String, PathBuf, fs::Metadata, Place);
 
-fn collect(root: Root, base: &Path, skip_dir: Option<&Path>, files: &mut Vec<Found>, left: &mut BTreeMap<&'static str, u64>) {
+/// Every file of `root` at `base` that goes; what was left out, counted by why. A folder that can't be read stops the
+/// pass: what it holds would look gone, and go on every computer.
+fn collect(root: Root, base: &Path, skip_dir: Option<&Path>, files: &mut Vec<Found>, left: &mut BTreeMap<&'static str, u64>) -> Result<()> {
     let mut stack = vec![(base.to_path_buf(), String::new())];
     while let Some((d, rel)) = stack.pop() {
-        let Ok(rd) = fs::read_dir(&d) else { continue };
-        for e in rd.flatten() {
-            let Some(name) = e.file_name().to_str().filter(|n| !n.contains('\\')).map(str::to_owned) else {
+        let rd = fs::read_dir(&d).with_context(|| format!("{} can't be read: nothing synced", d.display()))?;
+        for e in rd {
+            let e = e.with_context(|| format!("{} can't be read: nothing synced", d.display()))?;
+            let Some(name) = e.file_name().to_str().filter(|n| !n.contains('\\') && !n.contains('\n')).map(str::to_owned) else {
                 *left.entry("name not in Unicode").or_default() += 1;
                 continue;
             };
             let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            let Ok(md) = fs::symlink_metadata(e.path()) else { continue };
+            let md = match fs::symlink_metadata(e.path()) {
+                Ok(m) => m,
+                Err(x) if x.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(x) => return Err(x).with_context(|| format!("{} can't be read: nothing synced", e.path().display())),
+            };
             if md.file_type().is_symlink() || skip_dir.is_some_and(|s| e.path() == s) {
                 continue;
             }
@@ -435,12 +597,13 @@ fn collect(root: Root, base: &Path, skip_dir: Option<&Path>, files: &mut Vec<Fou
             } else if md.is_file() {
                 if md.len() > FILE_MAX {
                     *left.entry("over 50 MB").or_default() += 1;
-                } else {
-                    files.push((format!("{}/{r}", root.name()), e.path(), md));
+                } else if let Some(at) = place(root, &r) {
+                    files.push((format!("{}/{r}", root.name()), e.path(), md, at));
                 }
             }
         }
     }
+    Ok(())
 }
 
 fn mtime(md: &fs::Metadata) -> i128 {
@@ -451,78 +614,36 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-/// What one backup did.
-struct Done {
-    files: usize,
-    changed: usize,
-    removed: usize,
-    left: BTreeMap<&'static str, u64>,
-    pushed: bool,
+/// A path from the backup as a folder's relative path: plain parts only, else None.
+fn safe_rel(logical: &str) -> Option<(Root, PathBuf)> {
+    let (root, rel) = logical.split_once('/')?;
+    let root = Root::of(root)?;
+    let p = Path::new(rel);
+    let plain = !rel.is_empty() && !rel.contains('\\') && p.components().all(|c| matches!(c, Component::Normal(_)));
+    plain.then(|| (root, p.to_path_buf()))
 }
 
-/// Seal what changed into `repo`, drop what is gone; the new manifest.
-fn write_files(repo: &Path, keys: &Keys, old: &Manifest) -> Result<(Manifest, Done)> {
-    let (home, config) = (paths::home(), paths::config_dir());
-    let mut found = Vec::new();
-    let mut left = BTreeMap::new();
-    collect(Root::Data, &home, Some(&config), &mut found, &mut left);
-    collect(Root::Config, &config, Some(&home), &mut found, &mut left);
-    let mut now = Manifest::new();
-    let mut changed = 0;
-    for (logical, path, md) in found {
-        let blob = repo.join(keys.blob(&logical));
-        let was = old.get(&logical);
-        if let Some(w) = was.filter(|w| w.size == md.len() && w.mtime == mtime(&md) && blob.is_file()) {
-            now.insert(logical, w.clone());
-            continue;
-        }
-        let Ok(mut bytes) = fs::read(&path) else {
-            // Kept as the last backup has it (read again next time).
-            if let Some(w) = was.filter(|_| blob.is_file()) {
-                now.insert(logical, w.clone());
-            }
-            *left.entry("unreadable").or_default() += 1;
-            continue;
-        };
-        if logical.strip_prefix("config/").is_some_and(|r| KEYED.contains(&r)) {
-            // One that can't be read as settings could hide a key anywhere: it waits for the next backup.
-            let Some(b) = without_tokens(&bytes) else {
-                *left.entry("unreadable").or_default() += 1;
-                continue;
-            };
-            bytes = b;
-        }
-        let sha = hex(&Sha256::digest(&bytes));
-        if was.is_none_or(|w| w.sha != sha) || !blob.is_file() {
-            fs::create_dir_all(blob.parent().expect("files/xx"))?;
-            fs::write(&blob, keys.seal(&logical, &bytes)?)?;
-            changed += 1;
-        }
-        now.insert(logical, Entry { size: md.len(), mtime: mtime(&md), sha });
+/// Back up and sync now, letting more files go than a pass lets go by itself (`sync::MANY_GONE`): the user's yes.
+pub fn back_up_allowing_deletions() -> Result<Value> {
+    not_in_run()?;
+    fs::create_dir_all(dir())?;
+    // A pass running now ends first (the yes is for the next one), ten minutes at most.
+    let t = Instant::now();
+    while running() && t.elapsed() < Duration::from_secs(600) {
+        std::thread::sleep(Duration::from_millis(500));
     }
-    // Sealed copies of files no longer there go (git's history keeps them).
-    let keep: std::collections::HashSet<PathBuf> = now.keys().map(|l| repo.join(keys.blob(l))).collect();
-    let mut removed = 0;
-    for d in fs::read_dir(repo.join("files")).into_iter().flatten().flatten() {
-        if !d.file_type().is_ok_and(|t| t.is_dir()) {
-            let _ = fs::remove_file(d.path());
-            continue;
-        }
-        for f in fs::read_dir(d.path()).into_iter().flatten().flatten() {
-            if !keep.contains(&f.path()) && fs::remove_file(f.path()).is_ok() {
-                removed += 1;
-            }
-        }
-        let _ = fs::remove_dir(d.path());
-    }
-    let files = now.len();
-    Ok((now, Done { files, changed, removed, left, pushed: false }))
+    paths::write_atomic(&dir().join("allow-deletions"), b"yes")?;
+    let r = back_up();
+    let _ = fs::remove_file(dir().join("allow-deletions"));
+    r
 }
 
-/// Back up now: seal what changed, commit and push. One at a time (`run.lock`); never inside a run Echo started but a
-/// routine's.
+/// Back up and sync now: take what the other computers changed, push what changed here. One at a time (`run.lock`).
 pub fn back_up() -> Result<Value> {
-    let remote = remote().ok_or_else(|| anyhow!("no backup repository is set: `echoctl backup set <repository>` or Settings → Backup"))?;
+    let remote = remote().ok_or_else(|| anyhow!("no backup repository is set: `echoctl backup set <repository>` or Settings → Backup & sync"))?;
+    if paths::home() == paths::config_dir() {
+        bail!("Echo has no data folder of its own yet: choose one first (`echoctl home set <folder>`)");
+    }
     fs::create_dir_all(dir())?;
     let _lock = crate::app::FileLock::try_take(&dir().join("run.lock"))?.ok_or_else(|| anyhow!("a backup is running already"))?;
     /// `run.pid` goes with the run, a panic too.
@@ -535,69 +656,35 @@ pub fn back_up() -> Result<Value> {
     let _ = fs::write(dir().join("run.pid"), std::process::id().to_string());
     let _pid = Pid;
     let started = chrono::Local::now();
-    let r = back_up_to(&remote);
+    // A restore whose first pass didn't end: this one is a first one too.
+    let first: Option<sync::First> = fs::read(dir().join("first.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let r = sync::pass(&remote, first.as_ref());
+    if r.is_ok() && first.is_some() {
+        let _ = fs::remove_file(dir().join("first.json"));
+    }
     let s = match &r {
-        Ok(d) => json!({ "at": started.to_rfc3339(), "ok": true, "files": d.files, "changed": d.changed, "removed": d.removed, "left_out": d.left, "pushed": d.pushed }),
+        Ok(d) => json!({ "at": started.to_rfc3339(), "ok": true, "files": d.files, "changed": d.changed, "removed": d.removed, "pulled": d.pulled, "conflicts": d.conflicts, "held_deletions": d.held_deletions, "left_out": d.left, "pushed": d.pushed }),
         Err(e) => json!({ "at": started.to_rfc3339(), "ok": false, "error": format!("{e:#}") }),
     };
     paths::write_atomic(&dir().join("status.json"), &serde_json::to_vec_pretty(&s)?)?;
     r.map(|_| s)
 }
 
-fn back_up_to(remote: &str) -> Result<Done> {
-    if paths::home() == paths::config_dir() {
-        bail!("Echo has no data folder of its own yet: choose one first (`echoctl home set <folder>`)");
-    }
-    let keys = Keys::of(&key()?);
-    let repo = open_repo(remote, &keys)?;
-    let old = read_manifest(&repo, &keys)?.unwrap_or_default();
-    let (now, mut done) = write_files(&repo, &keys, &old)?;
-    if now != old || !repo.join("manifest").is_file() {
-        let m = json!({ "version": 1, "made": chrono::Local::now().to_rfc3339(), "echo": env!("CARGO_PKG_VERSION"), "files": now });
-        fs::write(repo.join("manifest"), keys.seal("manifest", &serde_json::to_vec(&m)?)?)?;
-    }
-    for (name, text) in [("README.md", README), (".gitattributes", "* -text -diff -filter -merge\n")] {
-        if fs::read_to_string(repo.join(name)).ok().as_deref() != Some(text) {
-            fs::write(repo.join(name), text)?;
-        }
-    }
-    git(&repo, &["add", "--all", "--force"])?;
-    if !git(&repo, &["status", "--porcelain"])?.trim().is_empty() {
-        let msg = format!("Echo backup {}", chrono::Local::now().format("%Y-%m-%d %H:%M"));
-        git(&repo, &["-c", "user.name=Echo", "-c", "user.email=backup@echo.invalid", "commit", "--quiet", "-m", &msg])?;
-    }
-    // What isn't on the repository yet goes (a push that failed last time too).
-    let ahead = git(&repo, &["rev-list", "--count", "HEAD", "--not", "--remotes"]).map(|s| s.trim() != "0").unwrap_or(true);
-    if ahead {
-        git(&repo, &["push", "--quiet", "origin", "HEAD"]).map_err(|e| {
-            if format!("{e:#}").contains("rejected") || format!("{e:#}").contains("fetch first") {
-                anyhow!("the repository has changes this computer didn't make: give each computer a repository of its own")
-            } else {
-                e
-            }
-        })?;
-        done.pushed = true;
-    }
-    Ok(done)
-}
-
-/// Echo's job `backup`: a backup when a repository is set and the last one is older than the job's hours (an hour
-/// after one that failed).
+/// Echo's job `backup`: a pass when a repository is set and the last one is older than the job's minutes.
 fn due(now: chrono::DateTime<chrono::Local>) -> bool {
     if remote().is_none() {
         return false;
     }
-    let last = status();
-    let Some(at) = last["at"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) else { return true };
-    let wait = if last["ok"] == true { Duration::from_secs(crate::jobs::number("backup", "every") * 3600) } else { RETRY };
-    now.signed_duration_since(at).to_std().unwrap_or_default() >= wait
+    let Some(at) = status()["at"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) else { return true };
+    now.signed_duration_since(at).to_std().unwrap_or_default() >= Duration::from_secs(crate::jobs::number("backup", "every") * 60)
 }
 
-/// One backup as Echo's job: its run recorded in counts only.
+/// One pass as Echo's job: its run recorded in counts only (a pass with nothing to do leaves none).
 pub fn run_job() {
     let run = crate::jobs::begin("backup");
     match back_up() {
-        Ok(s) => run.done(Some(format!("{} files, {} changed", s["files"], s["changed"]))),
+        Ok(s) if s["changed"] == 0 && s["pulled"] == 0 && s["removed"] == 0 && s["held_deletions"] == 0 => run.done(None),
+        Ok(s) => run.done(Some(format!("{} files: {} sent, {} taken, {} conflicts", s["files"], s["changed"], s["pulled"], s["conflicts"]))),
         Err(e) => {
             eprintln!("backup: {e:#}");
             run.failed(&format!("{e:#}"));
@@ -605,160 +692,23 @@ pub fn run_job() {
     }
 }
 
-/// The app: a backup when one is due, looked at every ten minutes.
+/// The app: a pass when one is due, looked at every minute.
 pub fn start_scheduler() {
     std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(120));
+        std::thread::sleep(Duration::from_secs(60));
         loop {
             if !crate::notes::quitting() && due(chrono::Local::now()) && !running() {
                 run_job();
             }
-            std::thread::sleep(Duration::from_secs(600));
+            std::thread::sleep(Duration::from_secs(60));
         }
     });
 }
 
-// ── restoring ────────────────────────────────────────────────────────────────────────────────
+pub use restore::restore;
 
-/// A path from the manifest as a folder's relative path: plain parts only, else None.
-fn safe_rel(logical: &str) -> Option<(Root, PathBuf)> {
-    let (root, rel) = logical.split_once('/')?;
-    let root = Root::of(root)?;
-    let p = Path::new(rel);
-    let plain = !rel.is_empty() && !rel.contains('\\') && p.components().all(|c| matches!(c, Component::Normal(_)));
-    plain.then(|| (root, p.to_path_buf()))
-}
-
-/// A data folder with a call or a thread in it is someone's: never restored over.
-fn has_data(home: &Path) -> bool {
-    ["calls", "projects"].iter().any(|d| fs::read_dir(home.join(d)).is_ok_and(|mut r| r.any(|e| e.is_ok_and(|e| !e.file_name().to_string_lossy().starts_with('.')))))
-}
-
-/// Restore the backup at `remote` with the recovery key `key_text` into the data folder `to` (else the one in use, or
-/// the default) and this computer's config dir. Echo must not be running; every file is opened and checked before any
-/// is written; a settings file it replaces is set aside first (`backup/replaced-<time>/`). A restore that stopped part
-/// way may run again (`restoring`). The backup goes on to the same repository from here.
-pub fn restore(remote: &str, key_text: &str, to: Option<PathBuf>) -> Result<Value> {
-    not_in_run()?;
-    check_remote(remote)?;
-    let master = parse_key(key_text)?;
-    let keys = Keys::of(&master);
-    let app_lock = paths::config_dir().join("app.lock");
-    if crate::watch::running_watcher().is_some() || app_lock.is_file() && crate::app::FileLock::try_take(&app_lock).is_ok_and(|l| l.is_none()) {
-        bail!("quit Echo first (its menu → Quit Echo), then restore");
-    }
-    let home = match to {
-        Some(p) => std::path::absolute(p)?,
-        None if paths::home_chosen() => paths::home(),
-        None => paths::default_home(),
-    };
-    let marker = dir().join("restoring");
-    // A restore that stopped part way, into this folder, within the day (later the folder may be in use).
-    let fresh = fs::metadata(&marker).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < Duration::from_secs(24 * 3600));
-    let again = fresh && fs::read_to_string(&marker).is_ok_and(|h| Path::new(h.trim()) == home);
-    if !again && has_data(&home) {
-        bail!("{} already has calls or threads: restore into a new folder (--to <folder>)", home.display());
-    }
-    fs::create_dir_all(dir())?;
-    let tmp = dir().join("restore.tmp");
-    clone(remote, &tmp)?;
-    let plan = match check_backup(&tmp, &keys) {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = fs::remove_dir_all(&tmp);
-            return Err(e);
-        }
-    };
-    paths::write_atomic(&marker, home.to_string_lossy().as_bytes())?;
-    let set_aside = write_restored(&tmp, &keys, &home, &plan.files)?;
-    paths::set_home(&home)?;
-    if stored_key().is_some_and(|k| k != master) {
-        let _ = fs::rename(dir().join("key"), dir().join(format!("key.replaced-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"))));
-    }
-    write_private(&dir().join("key"), format_key(&master).as_bytes())?;
-    paths::write_atomic(&dir().join("settings.json"), &serde_json::to_vec_pretty(&json!({ "remote": remote }))?)?;
-    let _ = fs::remove_dir_all(repo_dir());
-    fs::rename(&tmp, repo_dir())?;
-    let _ = fs::remove_file(&marker);
-    Ok(json!({
-        "restored": plan.files.len(),
-        "skipped": plan.skipped,
-        "made": plan.made,
-        "made_by": plan.echo,
-        "data_folder": home,
-        "settings_set_aside": set_aside,
-        "next": [
-            "Start Echo",
-            "Sign in again where you were signed in: Microsoft 365 (Settings → Calendar & chat), AI profiles with a token or account (Settings → AI & minutes), Intake's and the transcription server's keys, plugins' sign-ins",
-            "Speech models download again when first used",
-            "Folders your threads read from outside the data folder aren't in the backup: put them back where they were",
-        ],
-    }))
-}
-
-/// What a backup restores: its files (checked), how many it holds that this Echo leaves out, when and by which Echo
-/// it was made.
-struct Plan {
-    files: Vec<(Root, PathBuf)>,
-    skipped: usize,
-    made: Value,
-    echo: Value,
-}
-
-/// Open and check every file of the backup cloned at `repo` before anything is written.
-fn check_backup(repo: &Path, keys: &Keys) -> Result<Plan> {
-    let bytes = fs::read(repo.join("manifest")).map_err(|_| anyhow!("that repository holds no Echo backup"))?;
-    let plain = keys.open("manifest", &bytes).ok_or_else(|| anyhow!("this recovery key doesn't open that backup"))?;
-    let v: Value = serde_json::from_slice(&plain)?;
-    let manifest: Manifest = serde_json::from_value(v["files"].clone())?;
-    let (mut files, mut skipped) = (Vec::new(), 0);
-    for (logical, e) in &manifest {
-        let (root, rel) = safe_rel(logical).ok_or_else(|| anyhow!("the backup names a file outside Echo's folders: {logical}"))?;
-        if left_out(root, &rel.to_string_lossy().replace('\\', "/")).is_some() {
-            skipped += 1;
-            continue;
-        }
-        let bytes = fs::read(repo.join(keys.blob(logical))).with_context(|| format!("{logical} is missing from the backup"))?;
-        let plain = keys.open(logical, &bytes).ok_or_else(|| anyhow!("{logical} in the backup was changed: nothing restored"))?;
-        if hex(&Sha256::digest(&plain)) != e.sha {
-            bail!("{logical} in the backup doesn't match its list: nothing restored");
-        }
-        files.push((root, rel));
-    }
-    Ok(Plan { files, skipped, made: v["made"].clone(), echo: v["echo"].clone() })
-}
-
-/// Write the checked files; a settings file already here is moved aside first. Where those went, if any.
-fn write_restored(repo: &Path, keys: &Keys, home: &Path, files: &[(Root, PathBuf)]) -> Result<Option<PathBuf>> {
-    let config = paths::config_dir();
-    let aside = dir().join(format!("replaced-{}", chrono::Local::now().format("%Y%m%d-%H%M%S")));
-    let mut moved = false;
-    for (root, rel) in files {
-        let logical = format!("{}/{}", root.name(), rel.to_string_lossy().replace('\\', "/"));
-        let plain = keys.open(&logical, &fs::read(repo.join(keys.blob(&logical)))?).ok_or_else(|| anyhow!("{logical} changed while restoring"))?;
-        let to = match root {
-            Root::Data => home.join(rel),
-            Root::Config => config.join(rel),
-        };
-        fs::create_dir_all(to.parent().expect("a file's folder"))?;
-        if fs::symlink_metadata(&to).is_ok_and(|m| m.file_type().is_symlink()) {
-            fs::remove_file(&to)?;
-        }
-        if *root == Root::Config {
-            if to.is_file() && fs::read(&to).ok().as_deref() != Some(plain.as_slice()) {
-                let keep = aside.join(rel);
-                fs::create_dir_all(keep.parent().expect("a file's folder"))?;
-                fs::rename(&to, &keep)?;
-                moved = true;
-            }
-            // Settings stay the user's own to read (some held keys before they were taken out).
-            write_private(&to, &plain)?;
-        } else {
-            paths::write_atomic(&to, &plain)?;
-        }
-    }
-    Ok(moved.then_some(aside))
-}
+mod restore;
+mod sync;
 
 #[cfg(test)]
 mod tests {
@@ -778,6 +728,17 @@ mod tests {
         fs::write(p, text).unwrap();
     }
 
+    fn read(p: &Path) -> String {
+        fs::read_to_string(p).unwrap_or_default()
+    }
+
+    /// A file's text changed, its time moved on (a test writes faster than a file system's clock moves).
+    fn edit(p: &Path, text: &str) {
+        put(p, text);
+        let later = std::time::SystemTime::now() + Duration::from_secs(2);
+        fs::File::options().write(true).open(p).unwrap().set_modified(later).unwrap();
+    }
+
     fn all_bytes(dir: &Path) -> Vec<(String, Vec<u8>)> {
         let mut v = Vec::new();
         let mut stack = vec![dir.to_path_buf()];
@@ -789,7 +750,7 @@ mod tests {
                 if e.path().is_dir() {
                     stack.push(e.path());
                 } else {
-                    v.push((e.path().to_string_lossy().into_owned(), fs::read(e.path()).unwrap()));
+                    v.push((e.path().strip_prefix(dir).unwrap().to_string_lossy().into_owned(), fs::read(e.path()).unwrap()));
                 }
             }
         }
@@ -800,11 +761,44 @@ mod tests {
         git(repo, &["rev-list", "--count", "HEAD"]).unwrap().trim().parse().unwrap()
     }
 
+    /// Computer A with a call, a thread, an AI profile with a token and a dashboard, backed up to a new repository.
+    fn computer_a(root: &Path) -> (String, String) {
+        testenv::computer(root, "a");
+        let remote = bare(root);
+        put(&paths::home().join("calls/2026-11-09_100000-acme-weekly/transcript.md"), "Jane Doe: the Acme renewal is due Friday");
+        put(&paths::home().join("calls/2026-11-09_100000-acme-weekly/mic.wav"), "RIFF audio");
+        put(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops"}"#);
+        put(&paths::config_dir().join("ai.json"), r#"{"profiles":[{"id":"q","name":"Q","token":"sk-acme-token"}]}"#);
+        put(&paths::config_dir().join("dashboards/main.json"), r#"{"board":"acme"}"#);
+        set_computer(&Computer { id: "aaaaaaaaaaaaaaaa".into(), name: "Studio".into() }).unwrap();
+        set_remote(Some(&remote)).unwrap();
+        let s = back_up().unwrap();
+        assert_eq!(s["ok"], true, "{s}");
+        (remote, recovery_key().unwrap())
+    }
+
+    /// Computer B joins: a new computer, its own id, starting from A's own settings.
+    fn computer_b(root: &Path, remote: &str, key: &str) -> Value {
+        testenv::computer(root, "b");
+        set_computer(&Computer { id: "bbbbbbbbbbbbbbbb".into(), name: "Laptop".into() }).unwrap();
+        restore(remote, key, None, None, true, false).unwrap()
+    }
+
     #[test]
     fn audio_models_indexes_working_files_and_sign_ins_stay_out() {
         for (root, rel) in [
             (Root::Data, "calls/2026-11-09_100000-x/mic.wav"),
             (Root::Data, "calls/x/remote.WAV"),
+            (Root::Data, "calls/x/.synced"),
+            (Root::Data, "calls/x/.claimed"),
+            (Root::Data, "calls/x/notes-run.json"),
+            (Root::Data, "calls/x/actions.new-run-2.json"),
+            (Root::Data, ".echo/armed.json"),
+            (Root::Data, ".echo/scheduled.json"),
+            (Root::Data, ".echo/watch.json"),
+            (Root::Data, ".echo/events.jsonl"),
+            (Root::Data, ".echo/app.log"),
+            (Root::Data, "calls/x/.transcribing"),
             (Root::Data, "recall/intake/knowledge.sqlite-wal"),
             (Root::Data, "recall/intake/facts.bak/2026-11-09/a.json"),
             (Root::Data, ".echo/trash/x.frames/1.png"),
@@ -813,36 +807,52 @@ mod tests {
             (Root::Config, "graph.json"),
             (Root::Config, "claude/p1/.credentials.json"),
             (Root::Config, "plugins/secrets/acme.json"),
+            (Root::Config, "plugins/markets/acme/catalog.json"),
             (Root::Config, "signin/acme/token"),
             (Root::Config, "models/parakeet/model.bin"),
             (Root::Config, "backup/key"),
             (Root::Config, "jobs-runs/backup.jsonl"),
             (Root::Config, "home.json"),
-            (Root::Config, "plugins/markets/acme/catalog.json"),
+            (Root::Config, "transcription-serve.json"),
+            (Root::Config, "transcription-server.json"),
         ] {
             assert!(left_out(root, rel).is_some(), "{rel} stays out");
-        }
-        for (root, rel) in [
-            (Root::Data, "calls/2026-11-09_100000-x/transcript.md"),
-            (Root::Data, "calls/2026-11-09_100000-x/notes.md"),
-            (Root::Data, "projects/acme-ops/profile.json"),
-            (Root::Data, "recall/intake/facts/mail/a.json"),
-            (Root::Data, ".echo/config.json"),
-            (Root::Data, ".plugins/acme/main.js"),
-            (Root::Config, "ai.json"),
-            (Root::Config, "plugins.json"),
-            (Root::Config, "dashboards/main.json"),
-        ] {
-            assert!(left_out(root, rel).is_none(), "{rel} goes");
+            assert_eq!(place(root, rel), None, "{rel} stays out");
         }
     }
 
     #[test]
-    fn ai_profiles_go_without_their_tokens() {
-        let out = without_tokens(br#"{"profiles":[{"id":"q","name":"Q","token":"sk-secret","base_url":"http://localhost:11434"}]}"#).unwrap();
-        let s = String::from_utf8(out).unwrap();
-        assert!(!s.contains("sk-secret") && !s.contains("token"));
-        assert!(s.contains("localhost:11434"));
+    fn the_data_and_settings_kept_alike_are_shared_and_what_one_echo_keeps_for_itself_is_its_own() {
+        for (root, rel) in [
+            (Root::Data, "calls/2026-11-09_100000-x/transcript.md"),
+            (Root::Data, "calls/2026-11-09_100000-x/notes.md"),
+            (Root::Data, "projects/acme-ops/ledger/events.jsonl"),
+            (Root::Data, "recall/intake/facts/mail/a.json"),
+            (Root::Data, ".echo/config.json"),
+            (Root::Data, ".plugins/acme/main.js"),
+            (Root::Config, "plugins.json"),
+            (Root::Config, "plugins/settings/acme.json"),
+            (Root::Config, "dashboards/main.json"),
+            (Root::Config, "today-layout.json"),
+            (Root::Config, "jobs.json"),
+        ] {
+            assert_eq!(place(root, rel), Some(Place::Shared), "{rel}");
+        }
+        for (root, rel) in [
+            (Root::Config, "ai.json"),
+            (Root::Config, "brain.json"),
+            (Root::Config, "window-layout.json"),
+            (Root::Config, "plugins/grants/acme.json"),
+        ] {
+            assert_eq!(place(root, rel), Some(Place::Mine), "{rel}");
+        }
+    }
+
+    #[test]
+    fn settings_go_without_their_tokens_and_keys() {
+        let s = String::from_utf8(without_tokens(br#"{"profiles":[{"id":"q","token":"sk-secret","base_url":"http://localhost:11434"}],"key":"k-acme","api_key":"a"}"#).unwrap()).unwrap();
+        assert!(!s.contains("sk-secret") && !s.contains("k-acme") && !s.contains("api_key") && s.contains("localhost:11434"), "{s}");
+        assert!(without_tokens(b"not json token=x").is_none(), "a file that can't be read never goes as it is");
     }
 
     #[test]
@@ -855,36 +865,37 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_address_that_git_would_read_as_an_option_is_refused() {
-        for bad in ["", "--upload-pack=touch x", "-c", "https://acme.example/a b", "a\nb"] {
+    fn a_repository_address_that_git_would_read_as_an_option_or_that_holds_a_token_is_refused() {
+        for bad in ["", "--upload-pack=touch x", "-c", "https://acme.example/a b", "a\nb", "https://jane:ghp_secret@github.com/acme/b.git", "https://ghp_secret@github.com/acme/b.git"] {
             assert!(check_remote(bad).is_err(), "{bad:?}");
         }
-        for good in ["https://github.com/acme/echo-backup.git", "git@github.com:acme/echo-backup.git", "/Volumes/Disk/echo.git"] {
+        for good in ["https://github.com/acme/echo-backup.git", "git@github.com:acme/echo-backup.git", "ssh://git@github.com/acme/b.git", "/Volumes/Disk/echo.git"] {
             assert!(check_remote(good).is_ok(), "{good}");
         }
     }
 
     #[test]
+    fn a_file_sealed_for_one_place_opens_only_there() {
+        let keys = Keys::of(&[3u8; 32]);
+        let blob = keys.blob("shared", "data/calls/a/transcript.md");
+        let sealed = keys.seal_file(&blob, "data/calls/a/transcript.md", b"hello").unwrap();
+        assert_eq!(keys.open_file(&blob, &sealed), Some(("data/calls/a/transcript.md".into(), b"hello".to_vec())));
+        let other = keys.blob("shared", "data/calls/b/transcript.md");
+        assert_eq!(keys.open_file(&other, &sealed), None, "moved to another file's place");
+        assert_eq!(Keys::of(&[4u8; 32]).open_file(&blob, &sealed), None, "another key");
+    }
+
+    #[test]
     fn a_backup_seals_every_file_and_shows_no_name_or_text() {
         let (_env, root) = testenv::folders("backup-sealed");
-        let remote = bare(&root);
-        put(&paths::home().join("calls/2026-11-09_100000-acme-weekly/transcript.md"), "Jane Doe: the Acme renewal is due Friday");
-        put(&paths::home().join("calls/2026-11-09_100000-acme-weekly/mic.wav"), "RIFF audio");
-        put(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops"}"#);
-        put(&paths::config_dir().join("ai.json"), r#"{"profiles":[{"id":"q","token":"sk-acme-token"}]}"#);
-        put(&paths::config_dir().join("graph.json"), r#"{"refresh":"acme-refresh"}"#);
-        set_remote(Some(&remote)).unwrap();
-        let s = back_up().unwrap();
-        assert_eq!(s["ok"], true);
-        assert!(s["left_out"]["audio"].as_u64().unwrap() >= 1, "{s}");
-        // A fresh clone of what was pushed: no name, no text, no token, sealed or not.
+        let (remote, _) = computer_a(&root);
+        assert!(status()["left_out"]["audio"].as_u64().unwrap() >= 1);
         let check = root.join("check");
         git(&root, &["clone", "--quiet", &remote, &check.to_string_lossy()]).unwrap();
         let files = all_bytes(&check);
-        assert!(files.len() >= 4, "manifest, readme and the files: {files:?}");
+        assert!(files.iter().any(|(p, _)| p.starts_with("shared/")) && files.iter().any(|(p, _)| p.starts_with("computers/aaaaaaaaaaaaaaaa/")), "{files:?}");
         for (path, bytes) in &files {
-            let path = path.strip_prefix(&*check.to_string_lossy()).unwrap();
-            for secret in ["acme", "Acme", "Jane", "transcript", "token", "RIFF", "profile"] {
+            for secret in ["acme", "Acme", "Jane", "transcript", "token", "RIFF", "profile", "Studio"] {
                 assert!(!path.contains(secret), "{path} names {secret}");
                 if !path.ends_with("README.md") {
                     assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()), "{path} holds {secret}");
@@ -896,134 +907,293 @@ mod tests {
     #[test]
     fn an_unchanged_file_keeps_its_sealed_copy_so_git_stores_only_what_changed() {
         let (_env, root) = testenv::folders("backup-changes");
-        let remote = bare(&root);
-        put(&paths::home().join("calls/a/transcript.md"), "one");
+        let (_, _) = computer_a(&root);
         put(&paths::home().join("calls/b/transcript.md"), "two");
-        set_remote(Some(&remote)).unwrap();
         back_up().unwrap();
         let repo = repo_dir();
-        let first = all_bytes(&repo);
-        assert_eq!(commits(&repo), 1);
-        // Nothing changed: no commit, nothing pushed.
+        let before = (commits(&repo), all_bytes(&repo));
         let s = back_up().unwrap();
         assert_eq!((s["changed"].as_u64(), s["pushed"].as_bool()), (Some(0), Some(false)), "{s}");
-        assert_eq!(commits(&repo), 1);
-        assert_eq!(all_bytes(&repo), first);
-        // One file changed, one gone: that file's copy and the list change, the other copy stays as it was.
-        std::thread::sleep(Duration::from_millis(20));
-        put(&paths::home().join("calls/a/transcript.md"), "one, edited");
+        assert_eq!((commits(&repo), all_bytes(&repo)), before);
+        edit(&paths::home().join("calls/2026-11-09_100000-acme-weekly/transcript.md"), "edited");
         fs::remove_dir_all(paths::home().join("calls/b")).unwrap();
         let s = back_up().unwrap();
         assert_eq!((s["changed"].as_u64(), s["removed"].as_u64()), (Some(1), Some(1)), "{s}");
-        assert_eq!(commits(&repo), 2);
         let changed = git(&repo, &["diff", "--name-only", "HEAD~1", "HEAD"]).unwrap();
-        assert_eq!(changed.lines().count(), 3, "a's copy, b's copy gone, the manifest: {changed}");
+        assert_eq!(changed.lines().filter(|l| l.starts_with("shared/")).count(), 2, "the edited copy and the gone one: {changed}");
     }
 
     #[test]
-    fn restore_brings_every_file_back_and_the_backup_goes_on_to_the_same_repository() {
-        let (_env, root) = testenv::folders("backup-restore");
-        let remote = bare(&root);
-        put(&paths::home().join("calls/2026-11-09_100000-x/transcript.md"), "Acme: hello");
-        put(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops"}"#);
-        put(&paths::config_dir().join("ai.json"), r#"{"profiles":[{"id":"q","token":"sk-x","name":"Q"}]}"#);
-        put(&paths::config_dir().join("dashboards/main.json"), "{}");
-        set_remote(Some(&remote)).unwrap();
+    fn a_second_computer_joins_with_the_data_and_starts_from_the_main_computers_settings_as_its_own() {
+        let (_env, root) = testenv::folders("backup-join");
+        let (remote, key) = computer_a(&root);
+        let v = computer_b(&root, &remote, &key);
+        assert_eq!(v["this"]["name"], "Laptop", "{v}");
+        assert_eq!(v["settings_from"], "Studio");
+        assert_eq!(v["main"], "aaaaaaaaaaaaaaaa");
+        assert_eq!(read(&paths::home().join("calls/2026-11-09_100000-acme-weekly/transcript.md")), "Jane Doe: the Acme renewal is due Friday");
+        assert!(!paths::home().join("calls/2026-11-09_100000-acme-weekly/mic.wav").exists(), "no audio");
+        assert!(read(&paths::config_dir().join("dashboards/main.json")).contains("acme"));
+        let ai = read(&paths::config_dir().join("ai.json"));
+        assert!(ai.contains("\"Q\"") && !ai.contains("sk-acme-token"), "{ai}");
+        // Its own: a call from A gets no automatic minutes here, and A runs the shared jobs.
+        assert!(from_elsewhere(&paths::home().join("calls/2026-11-09_100000-acme-weekly")));
+        assert!(!runs_shared_jobs());
+        let noon = chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap();
+        assert!(["needs", "thread_sync", "fetch", "prep"].iter().all(|j| crate::jobs::paused(j, noon)), "the main computer's jobs");
+        assert!(!crate::jobs::paused("brain_reader", noon), "its own index is built here");
+        assert_eq!(view()["computers"].as_array().unwrap().len(), 2);
+        // B's own settings went to its own place: A's stay A's.
+        let repo = repo_dir();
+        assert!(git(&repo, &["ls-files", "computers/bbbbbbbbbbbbbbbb"]).unwrap().lines().count() >= 2);
+        testenv::computer(&root, "a");
+        assert!(runs_shared_jobs());
+        assert!(!from_elsewhere(&paths::home().join("calls/2026-11-09_100000-acme-weekly")));
+    }
+
+    #[test]
+    fn what_one_computer_changes_the_other_takes_and_a_gone_call_leaves_no_folder() {
+        let (_env, root) = testenv::folders("backup-two-way");
+        let (remote, key) = computer_a(&root);
+        computer_b(&root, &remote, &key);
+        // B writes notes on A's call and records a call of its own.
+        put(&paths::home().join("calls/2026-11-09_100000-acme-weekly/my-notes.md"), "from the laptop");
+        put(&paths::home().join("calls/2026-11-10_090000-b-call/transcript.md"), "recorded on the laptop");
         back_up().unwrap();
-        let key = recovery_key().unwrap();
-        // A new computer: an empty data folder and config dir.
-        let home = paths::home();
-        for d in [home.clone(), paths::config_dir()] {
-            fs::remove_dir_all(&d).unwrap();
-            fs::create_dir_all(&d).unwrap();
-        }
-        // A wrong key opens nothing and writes nothing.
-        let wrong = format_key(&[1u8; 32]);
-        assert!(format!("{:#}", restore(&remote, &wrong, None).unwrap_err()).contains("doesn't open"));
-        assert!(!home.join("calls").exists());
-        let v = restore(&remote, &key, None).unwrap();
-        assert_eq!(v["restored"], 4, "{v}");
-        assert_eq!(fs::read_to_string(home.join("calls/2026-11-09_100000-x/transcript.md")).unwrap(), "Acme: hello");
-        let ai = fs::read_to_string(paths::config_dir().join("ai.json")).unwrap();
-        assert!(ai.contains("\"Q\"") && !ai.contains("sk-x"), "{ai}");
-        assert!(paths::config_dir().join("dashboards/main.json").is_file());
-        // A full data folder is never restored over.
-        assert!(format!("{:#}", restore(&remote, &key, None).unwrap_err()).contains("already has"));
-        // The next backup goes to the same repository, on top of its history.
-        put(&home.join("calls/2026-11-10_100000-y/transcript.md"), "new");
+        testenv::computer(&root, "a");
         let s = back_up().unwrap();
-        assert_eq!((s["changed"].as_u64(), s["pushed"].as_bool()), (Some(1), Some(true)), "{s}");
-        assert_eq!(commits(&repo_dir()), 2);
+        assert!(s["pulled"].as_u64().unwrap() >= 2, "{s}");
+        assert_eq!(read(&paths::home().join("calls/2026-11-09_100000-acme-weekly/my-notes.md")), "from the laptop");
+        assert!(from_elsewhere(&paths::home().join("calls/2026-11-10_090000-b-call")), "B's call: B writes its minutes");
+        // A renames its call (a minutes run does) and changes the thread.
+        fs::rename(paths::home().join("calls/2026-11-09_100000-acme-weekly"), paths::home().join("calls/2026-11-09_100000-acme-renewal")).unwrap();
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"Acme ops 2"}"#);
+        back_up().unwrap();
+        testenv::computer(&root, "b");
+        back_up().unwrap();
+        assert!(!paths::home().join("calls/2026-11-09_100000-acme-weekly").exists(), "the old folder is gone, its mark too");
+        assert_eq!(read(&paths::home().join("calls/2026-11-09_100000-acme-renewal/my-notes.md")), "from the laptop");
+        assert!(read(&paths::home().join("projects/acme-ops/profile.json")).contains("ops 2"));
+    }
+
+    #[test]
+    fn a_file_changed_on_both_keeps_the_main_computers_copy_and_this_computers_own_settings_stay_its_own() {
+        let (_env, root) = testenv::folders("backup-conflict");
+        let (remote, key) = computer_a(&root);
+        put(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n");
+        put(&paths::home().join(".echo/config.json"), r#"{"languages":["en"],"use_gpu":true}"#);
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        assert_eq!(read(&paths::home().join(".echo/config.json")).contains("use_gpu"), false, "A's own GPU setting isn't B's");
+        edit(&paths::home().join(".echo/config.json"), r#"{"languages":["en"],"use_gpu":false}"#);
+        assert_eq!(back_up().unwrap()["changed"], 0, "B's GPU setting is its own: not sent");
+        // B and A change the same files before either syncs.
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"laptop's"}"#);
+        edit(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n{\"n\":\"b\"}\n");
+        testenv::computer(&root, "a");
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"studio's"}"#);
+        edit(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n{\"n\":\"a\"}\n");
+        edit(&paths::home().join(".echo/config.json"), r#"{"languages":["en","uk"],"use_gpu":true}"#);
+        back_up().unwrap();
+        testenv::computer(&root, "b");
+        let s = back_up().unwrap();
+        assert_eq!(s["conflicts"], 2, "{s}");
+        assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), r#"{"name":"studio's"}"#, "the main computer's copy");
+        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n", "a thread's work log as the main computer has it");
+        let aside = all_bytes(&dir().join("conflicts"));
+        assert!(aside.iter().any(|(_, b)| b == br#"{"name":"laptop's"}"#), "the laptop's copy set aside: {aside:?}");
+        let cfg = read(&paths::home().join(".echo/config.json"));
+        assert!(cfg.contains("uk") && cfg.contains("\"use_gpu\": false"), "A's languages, B's own GPU setting: {cfg}");
+        testenv::computer(&root, "a");
+        back_up().unwrap();
+        assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), r#"{"name":"studio's"}"#);
+        assert_eq!(serde_json::from_str::<Value>(&read(&paths::home().join(".echo/config.json"))).unwrap()["use_gpu"], true, "A keeps its own");
+    }
+
+    #[test]
+    fn many_files_gone_at_once_wait_for_the_users_yes_and_a_folder_that_cant_be_read_stops_the_pass() {
+        let (_env, root) = testenv::folders("backup-many-gone");
+        let (remote, key) = computer_a(&root);
+        for i in 0..40 {
+            put(&paths::home().join(format!("calls/2026-11-0{}_1000{i:02}-x/transcript.md", 1 + i % 8)), "t");
+        }
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        testenv::computer(&root, "a");
+        // A folder that can't be read: nothing sent, nothing removed.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let calls = paths::home().join("calls");
+            fs::set_permissions(&calls, fs::Permissions::from_mode(0o000)).unwrap();
+            let e = back_up().unwrap_err();
+            fs::set_permissions(&calls, fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(format!("{e:#}").contains("can't be read"), "{e:#}");
+        }
+        // Forty calls gone at once: they wait for the user's yes, the rest goes on.
+        for e in fs::read_dir(paths::home().join("calls")).unwrap().flatten() {
+            if e.file_name().to_string_lossy().ends_with("-x") {
+                fs::remove_dir_all(e.path()).unwrap();
+            }
+        }
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"still sent"}"#);
+        let s = back_up().unwrap();
+        assert_eq!((s["held_deletions"].as_u64(), s["removed"].as_u64(), s["changed"].as_u64()), (Some(40), Some(0), Some(1)), "{s}");
+        testenv::computer(&root, "b");
+        back_up().unwrap();
+        assert!(read(&paths::home().join("projects/acme-ops/profile.json")).contains("still sent"));
+        assert_eq!(fs::read_dir(paths::home().join("calls")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with("-x")).count(), 40, "nothing removed on B yet");
+        // The user's yes on A: they go on B too — moved aside, not deleted.
+        testenv::computer(&root, "a");
+        assert_eq!(back_up_allowing_deletions().unwrap()["removed"], 40);
+        testenv::computer(&root, "b");
+        let s = back_up().unwrap();
+        assert!(s["pulled"].as_u64().unwrap() >= 40, "{s}");
+        assert!(fs::read_dir(paths::home().join("calls")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().ends_with("-x")), "no folder left behind");
+        assert!(all_bytes(&paths::state_dir().join("sync-removed")).len() >= 40, "kept aside in the data folder");
+    }
+
+    #[test]
+    fn a_file_echo_holds_waits_and_is_taken_at_a_later_pass_never_sent_over_meanwhile() {
+        let (_env, root) = testenv::folders("backup-waits");
+        let (remote, key) = computer_a(&root);
+        put(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n");
+        back_up().unwrap();
+        computer_b(&root, &remote, &key);
+        testenv::computer(&root, "a");
+        edit(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n{\"n\":\"a\"}\n");
+        back_up().unwrap();
+        testenv::computer(&root, "b");
+        // B's Echo holds the thread's work while the pass runs, and changes the log meanwhile.
+        let lock = crate::app::FileLock::try_take(&paths::home().join("projects/acme-ops/ledger/.lock")).unwrap().unwrap();
+        let s = back_up().unwrap();
+        assert_eq!(s["left_out"]["waiting for the next pass"], 1, "{s}");
+        edit(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n{\"n\":\"b\"}\n");
+        let s = back_up().unwrap();
+        assert_eq!(s["changed"], 0, "B's copy isn't sent over A's while it waits: {s}");
+        drop(lock);
+        let s = back_up().unwrap();
+        assert_eq!(s["conflicts"], 1, "{s}");
+        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n", "A's, the main computer's");
+        assert!(all_bytes(&dir().join("conflicts")).iter().any(|(_, b)| b.ends_with(b"\"b\"}\n")), "B's set aside");
+    }
+
+    #[test]
+    fn a_repository_changed_without_the_key_is_refused_before_anything_is_taken() {
+        let (_env, root) = testenv::folders("backup-untrusted");
+        let (remote, key) = computer_a(&root);
+        computer_b(&root, &remote, &key);
+        testenv::computer(&root, "a");
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"later"}"#);
+        back_up().unwrap();
+        let old = git(&repo_dir(), &["rev-parse", "HEAD~1"]).unwrap();
+        // B takes the newer backup.
+        testenv::computer(&root, "b");
+        back_up().unwrap();
+        edit(&paths::home().join("projects/acme-ops/profile.json"), r#"{"name":"later still"}"#);
+        testenv::computer(&root, "a");
+        // Someone without the key removes a sealed file.
+        let other = root.join("other");
+        git(&root, &["clone", "--quiet", &remote, &other.to_string_lossy()]).unwrap();
+        let victim = git(&other, &["ls-files", "shared"]).unwrap().lines().next().unwrap().to_string();
+        git(&other, &["rm", "--quiet", &victim]).unwrap();
+        git(&other, &["-c", "user.name=x", "-c", "user.email=x@acme.example", "commit", "--quiet", "-m", "x"]).unwrap();
+        git(&other, &["push", "--quiet", "origin", "HEAD"]).unwrap();
+        testenv::computer(&root, "b");
+        let before = read(&paths::home().join("projects/acme-ops/profile.json"));
+        let e = back_up().unwrap_err();
+        assert!(format!("{e:#}").contains("manifest"), "{e:#}");
+        assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), before, "nothing taken");
+        // …or puts an older backup back.
+        git(&other, &["push", "--quiet", "--force", "origin", &format!("{}:refs/heads/{}", old.trim(), git(&other, &["symbolic-ref", "--short", "HEAD"]).unwrap().trim())]).unwrap();
+        let e = back_up().unwrap_err();
+        assert!(format!("{e:#}").contains("older backup"), "{e:#}");
+        assert!(read(&paths::home().join("projects/acme-ops/profile.json")).contains("later still"), "nothing taken");
+    }
+
+    #[test]
+    fn a_restore_asks_whether_this_is_a_reinstalled_computer_or_another_one() {
+        let (_env, root) = testenv::folders("backup-which");
+        let (remote, key) = computer_a(&root);
+        testenv::computer(&root, "b");
+        let e = restore(&remote, &key, None, None, false, false).unwrap_err();
+        assert!(format!("{e:#}").contains("Studio, the main one") && format!("{e:#}").contains("--new"), "{e:#}");
+        assert!(fs::read_dir(paths::home().join("calls")).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn another_computer_made_main_takes_the_shared_jobs() {
+        let (_env, root) = testenv::folders("backup-main");
+        let (remote, key) = computer_a(&root);
+        computer_b(&root, &remote, &key);
+        assert!(!runs_shared_jobs());
+        make_main().unwrap();
+        assert!(runs_shared_jobs());
+        testenv::computer(&root, "a");
+        back_up().unwrap();
+        assert!(!runs_shared_jobs(), "A learns it at its next pass");
+    }
+
+    #[test]
+    fn a_reinstalled_computer_takes_its_own_place_and_settings_back() {
+        let (_env, root) = testenv::folders("backup-reinstall");
+        let (remote, key) = computer_a(&root);
+        put(&paths::config_dir().join("window-layout.json"), r#"{"wide":true}"#);
+        back_up().unwrap();
+        testenv::computer(&root, "a-again");
+        // A wrong key opens nothing and writes nothing.
+        let e = restore(&remote, &format_key(&[1u8; 32]), None, Some("Studio"), false, false).unwrap_err();
+        assert!(format!("{e:#}").contains("doesn't open"), "{e:#}");
+        assert!(fs::read_dir(paths::home().join("calls")).unwrap().next().is_none());
+        assert!(format!("{:#}", restore(&remote, &key, None, Some("Nope"), false, false).unwrap_err()).contains("Studio"));
+        let v = restore(&remote, &key, None, Some("studio"), false, false).unwrap();
+        assert_eq!(v["this"]["id"], "aaaaaaaaaaaaaaaa", "{v}");
+        assert!(runs_shared_jobs(), "still the main computer");
+        assert!(read(&paths::config_dir().join("window-layout.json")).contains("wide"));
+        // A data folder with calls is never restored over, unless set aside.
+        assert!(format!("{:#}", restore(&remote, &key, None, Some("studio"), false, false).unwrap_err()).contains("already has"));
+        let v = restore(&remote, &key, None, Some("studio"), false, true).unwrap();
+        assert!(v["set_aside"].as_str().is_some_and(|p| Path::new(p).join("calls").is_dir()), "{v}");
     }
 
     #[test]
     fn a_changed_sealed_file_is_refused_before_anything_is_restored() {
         let (_env, root) = testenv::folders("backup-tampered");
-        let remote = bare(&root);
-        put(&paths::home().join("calls/a/transcript.md"), "one");
-        put(&paths::home().join("calls/b/transcript.md"), "two");
-        set_remote(Some(&remote)).unwrap();
-        back_up().unwrap();
-        let keys = Keys::of(&key().unwrap());
-        // Someone swaps b's sealed copy for a's in the repository.
+        let (remote, key) = computer_a(&root);
+        let keys = Keys::of(&parse_key(&key).unwrap());
         let repo = repo_dir();
-        fs::copy(repo.join(keys.blob("data/calls/a/transcript.md")), repo.join(keys.blob("data/calls/b/transcript.md"))).unwrap();
+        let a = keys.blob("shared", "data/calls/2026-11-09_100000-acme-weekly/transcript.md");
+        let b = keys.blob("shared", "data/projects/acme-ops/profile.json");
+        fs::copy(repo.join(&a), repo.join(&b)).unwrap();
         git(&repo, &["-c", "user.name=x", "-c", "user.email=x@acme.example", "commit", "--quiet", "-am", "swap"]).unwrap();
         git(&repo, &["push", "--quiet", "origin", "HEAD"]).unwrap();
-        let fresh = root.join("fresh-home");
-        let e = restore(&remote, &recovery_key().unwrap(), Some(fresh.clone())).unwrap_err();
-        assert!(format!("{e:#}").contains("was changed"), "{e:#}");
-        assert!(!fresh.join("calls").exists(), "nothing written");
+        testenv::computer(&root, "b");
+        let e = restore(&remote, &key, None, None, true, false).unwrap_err();
+        assert!(format!("{e:#}").contains("manifest") || format!("{e:#}").contains("was changed"), "{e:#}");
+        assert!(fs::read_dir(paths::home().join("calls")).unwrap().next().is_none(), "nothing written");
     }
 
     #[test]
-    fn a_repository_with_another_backup_or_other_files_is_not_written_over() {
+    fn a_repository_with_other_files_or_a_link_is_refused_and_nothing_follows_the_link() {
         let (_env, root) = testenv::folders("backup-foreign");
-        let remote = bare(&root);
-        let other = root.join("other");
-        git(&root, &["clone", "--quiet", &remote, &other.to_string_lossy()]).unwrap();
-        put(&other.join("notes.txt"), "someone's");
-        git(&other, &["add", "."]).unwrap();
-        git(&other, &["-c", "user.name=x", "-c", "user.email=x@acme.example", "commit", "--quiet", "-m", "x"]).unwrap();
-        git(&other, &["push", "--quiet", "origin", "HEAD"]).unwrap();
-        put(&paths::home().join("calls/a/transcript.md"), "one");
-        set_remote(Some(&remote)).unwrap();
-        let e = back_up().unwrap_err();
-        assert!(format!("{e:#}").contains("didn't write"), "{e:#}");
-        assert_eq!(status()["ok"], false);
-    }
-
-    #[test]
-    fn keys_in_intakes_and_the_transcription_servers_settings_stay_out_and_addresses_with_passwords_are_refused() {
-        let s = String::from_utf8(without_tokens(br#"{"endpoint":"https://acme.example/v1","key":"k-acme","api_key":"a"}"#).unwrap()).unwrap();
-        assert!(s.contains("acme.example/v1") && !s.contains("k-acme") && !s.contains("api_key"), "{s}");
-        assert!(without_tokens(b"not json token=x").is_none(), "a file that can't be read never goes as it is");
-        assert!(left_out(Root::Config, "transcription-serve.json").is_some() && left_out(Root::Config, "transcription-server.json").is_some());
-        assert!(check_remote("https://jane:ghp_secret@github.com/acme/b.git").is_err());
-        assert!(check_remote("https://ghp_secret@github.com/acme/b.git").is_err());
-        assert!(check_remote("https://github.com/acme/b.git").is_ok() && check_remote("ssh://git@github.com/acme/b.git").is_ok());
-    }
-
-    #[test]
-    fn a_repository_with_a_link_in_it_is_refused_and_nothing_follows_it() {
-        let (_env, root) = testenv::folders("backup-link");
         let remote = bare(&root);
         let other = root.join("other");
         git(&root, &["clone", "--quiet", &remote, &other.to_string_lossy()]).unwrap();
         let outside = root.join("outside.txt");
         fs::write(&outside, "keep me").unwrap();
+        put(&other.join("notes.txt"), "someone's");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, other.join("README.md")).unwrap();
-        #[cfg(not(unix))]
-        return;
         git(&other, &["add", "."]).unwrap();
         git(&other, &["-c", "user.name=x", "-c", "user.email=x@acme.example", "commit", "--quiet", "-m", "x"]).unwrap();
         git(&other, &["push", "--quiet", "origin", "HEAD"]).unwrap();
+        testenv::computer(&root, "a");
         put(&paths::home().join("calls/a/transcript.md"), "one");
         set_remote(Some(&remote)).unwrap();
         let e = back_up().unwrap_err();
-        assert!(format!("{e:#}").contains("links"), "{e:#}");
+        assert!(format!("{e:#}").contains("links") || format!("{e:#}").contains("didn't write"), "{e:#}");
         assert_eq!(fs::read_to_string(&outside).unwrap(), "keep me");
+        assert_eq!(status()["ok"], false);
     }
 
     #[test]
@@ -1035,49 +1205,19 @@ mod tests {
     }
 
     #[test]
-    fn restore_sets_aside_the_settings_it_replaces_and_may_run_again_after_stopping_part_way() {
-        let (_env, root) = testenv::folders("backup-again");
-        let remote = bare(&root);
-        put(&paths::home().join("calls/a/transcript.md"), "one");
-        put(&paths::config_dir().join("plugins.json"), r#"{"from":"backup"}"#);
-        set_remote(Some(&remote)).unwrap();
-        back_up().unwrap();
-        let key = recovery_key().unwrap();
-        let home = paths::home();
-        for d in [home.clone(), paths::config_dir()] {
-            fs::remove_dir_all(&d).unwrap();
-            fs::create_dir_all(&d).unwrap();
-        }
-        // The new computer's Echo already wrote its own settings.
-        put(&paths::config_dir().join("plugins.json"), r#"{"from":"this computer"}"#);
-        // A restore that stopped part way: one call written, the marker left.
-        put(&home.join("calls/a/transcript.md"), "one");
-        put(&dir().join("restoring"), &home.to_string_lossy());
-        let v = restore(&remote, &key, None).unwrap();
-        assert_eq!(v["restored"], 2, "{v}");
-        assert!(v["made"].is_string(), "{v}");
-        assert_eq!(fs::read_to_string(paths::config_dir().join("plugins.json")).unwrap(), r#"{"from":"backup"}"#);
-        let aside = PathBuf::from(v["settings_set_aside"].as_str().unwrap());
-        assert_eq!(fs::read_to_string(aside.join("plugins.json")).unwrap(), r#"{"from":"this computer"}"#);
-        assert!(!dir().join("restoring").exists());
-    }
-
-    #[test]
-    fn the_job_backs_up_when_its_hours_passed_and_an_hour_after_a_failure() {
+    fn the_job_syncs_when_its_minutes_passed() {
         let (_env, root) = testenv::folders("backup-due");
         let now = chrono::Local::now();
         assert!(!due(now), "no repository: never");
         set_remote(Some(&bare(&root))).unwrap();
-        assert!(due(now), "never backed up: now");
-        let at = |h: i64, ok: bool| {
-            let s = json!({ "at": (now - chrono::Duration::hours(h)).to_rfc3339(), "ok": ok });
+        assert!(due(now), "never synced: now");
+        let at = |m: i64| {
+            let s = json!({ "at": (now - chrono::Duration::minutes(m)).to_rfc3339(), "ok": true });
             paths::write_atomic(&dir().join("status.json"), s.to_string().as_bytes()).unwrap();
         };
-        at(2, true);
+        at(2);
         assert!(!due(now));
-        at(25, true);
-        assert!(due(now));
-        at(2, false);
+        at(11);
         assert!(due(now));
     }
 }

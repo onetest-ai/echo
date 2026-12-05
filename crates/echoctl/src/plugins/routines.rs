@@ -490,13 +490,14 @@ pub fn outcome(id: &str, run: Option<&str>) -> Result<Value> {
     }))
 }
 
-/// The routines due at `now`: switched on, their plugin on, none of theirs running, their time come (`jobs::routine_next`).
+/// The routines due at `now`: switched on, their plugin on, none of theirs running, their time come (`jobs::routine_next`);
+/// none on a computer that isn't the main one of those sharing a backup (`backup::runs_shared_jobs`).
 #[cfg_attr(not(all(feature = "js", feature = "tray")), allow(dead_code))]
 fn due(now: chrono::DateTime<chrono::Local>) -> Vec<String> {
     all().into_iter()
         .filter(|(p, _)| p.enabled)
         .map(|(p, r)| id_of(&p.id, &r.id))
-        .filter(|id| crate::jobs::on(id) && !running(id) && crate::jobs::routine_next(id, now) <= now)
+        .filter(|id| crate::jobs::on(id) && !running(id) && crate::jobs::routine_next(id, now) <= now && crate::backup::runs_shared_jobs())
         .collect()
 }
 

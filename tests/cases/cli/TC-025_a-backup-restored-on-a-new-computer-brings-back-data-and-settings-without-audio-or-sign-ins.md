@@ -27,12 +27,12 @@ tags: [cli, backup, restore, security]
 | # | Action | Expected Result |
 |---|--------|----------------|
 | 1 | The new computer: `export ECHOCTL_HOME=<dir>/new-home ECHOCTL_CONFIG_DIR=<dir>/new-config`; `echoctl backup restore <dir>/backup.git < <dir>/key.txt` with the key's last character changed (`sed 's/.$/A/'`, or `B` if it ended in `A`) | Fails: "that recovery key is mistyped" or "this recovery key doesn't open that backup"; `<dir>/new-home` has no `calls` |
-| 2 | `echoctl backup restore <dir>/backup.git < <dir>/key.txt` | JSON with `restored` (a count), `skipped` 0, `made` (when the backup was made) and `made_by` (the Echo version), `data_folder` `<dir>/new-home`, `settings_set_aside` null (nothing was there) and `next` (start Echo; sign in again; speech models download again; folders outside the data folder) |
-| 3 | `(cd <dir>/new-home && find . -type f | sort)` against `<dir>/before.txt` | Every file of before.txt is there but `.echo/trash/`'s, with the same contents: `diff -r` on `calls/` and `projects/` against the old data folder shows nothing but files the served app wrote after the backup (a call's `my-notes.md`) |
+| 2 | `echoctl backup restore <dir>/backup.git < <dir>/key.txt`; then the same with `--as "<the name it gives>"` | First: refused, asking "is this computer one of the backup's, reinstalled — `--as <name>` (<name>, the main one) — or another one joining — `--new`?", nothing written. Then JSON with `restored` (a count), `files`, `data_folder` `<dir>/new-home`, `set_aside` null, `this` (the first computer's id and name: it takes its place), `settings_from` that name, `main` that id, `computers` (one) and `next` (start Echo; sign in again; speech models download again; folders outside the data folder; the main computer) |
+| 3 | `(cd <dir>/new-home && find . -type f | sort)` against `<dir>/before.txt` | Every file of before.txt is there but what a running Echo keeps for itself (`.echo/trash/`, `.echo/agenda.json`, `.echo/attention.json`, `.echo/scheduled.json`, a call's `notes-run.json` and `.transcribing`), with the same contents: `diff -r` on `calls/` and `projects/` against the old data folder shows nothing but files the served app wrote after the backup (a call's `my-notes.md`) |
 | 4 | `cat <dir>/new-config/ai.json`; `ls <dir>/new-config` | The profiles, with no `token`; no `graph.json`, no `claude/`, no `signin/` |
 | 5 | `echoctl backup status` | `remote` `<dir>/backup.git`, `key_made` true: the backup goes on to the same repository |
-| 6 | Step 2 again | Fails: "… already has calls or threads: restore into a new folder (--to <folder>)" |
-| 7 | `echo x >> <dir>/new-home/calls/*/transcript.md` (the first call); `echoctl backup now`; `git -C <dir>/backup.git rev-list --count HEAD` | `changed` 1; 2 commits |
+| 6 | Step 2's second command again | Fails: "… already has calls or threads: restore into a new folder (--to <folder>), or set them aside (--replace)" |
+| 7 | `echo x >> <dir>/new-home/calls/*/transcript.md` (the first call); `echoctl backup now`; `git -C <dir>/backup.git rev-list --count HEAD` | `changed` 1 or more (the transcript, and this computer's own files on its first pass); `git -C <dir>/backup.git rev-list --count HEAD` grew |
 
 ## Expected Final State
 The new folders hold the backed-up data and settings; nothing was written with a wrong key or over existing calls.
@@ -41,4 +41,4 @@ The new folders hold the backed-up data and settings; nothing was written with a
 - Remove `<dir>`.
 
 ## Notes
-- Refused while Echo runs ("quit Echo first"), a sealed file swapped in the repository, a repository with a link in it, settings already on the new computer set aside, and a restore run again after it stopped part way are Rust tests: `backup::tests`.
+- Refused while Echo runs ("quit Echo first"), a sealed file swapped in the repository, a repository with a link in it, `--as` (a reinstalled computer) and `--replace` are Rust tests: `backup::tests`.

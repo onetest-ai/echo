@@ -351,6 +351,18 @@ pub mod testenv {
         HELD.set(true);
     }
 
+    /// Another computer inside this test environment (`root` from `folders`): `<root>/<name>/home` and
+    /// `<root>/<name>/config` are the data folder and config dir from now on, until `folders`' guard drops.
+    #[allow(dead_code)]
+    pub fn computer(root: &std::path::Path, name: &str) {
+        assert!(HELD.get(), "take paths::testenv::folders first");
+        let at = root.join(name);
+        std::fs::create_dir_all(at.join("home/calls")).unwrap();
+        std::fs::create_dir_all(at.join("config")).unwrap();
+        std::env::set_var("ECHOCTL_HOME", at.join("home"));
+        std::env::set_var("ECHOCTL_CONFIG_DIR", at.join("config"));
+    }
+
     /// `f()` comes true soon (polled every 20 ms) — for a lock just released: while another test thread starts
     /// a process, its child holds a copy of the descriptor until it execs (macOS).
     pub fn eventually(what: &str, f: impl Fn() -> bool) {

@@ -1,4 +1,5 @@
-//! Settings → Backup: the repository, Back up now (on its own thread; the page polls), the recovery key.
+//! Settings → Backup & sync: the repository, Sync now and Make this the main computer (on their own thread; the page
+//! polls), the recovery key.
 
 use super::*;
 
@@ -19,6 +20,23 @@ pub(super) fn handle(v: &Value) -> Option<Handled> {
         },
         "backup_now" => {
             std::thread::spawn(crate::backup::run_job);
+            true.into()
+        }
+        // The user's yes to files gone here going from every computer.
+        "backup_allow_deletions" => {
+            std::thread::spawn(|| {
+                if let Err(e) = crate::backup::back_up_allowing_deletions() {
+                    eprintln!("backup: {e:#}");
+                }
+            });
+            true.into()
+        }
+        "backup_main" => {
+            std::thread::spawn(|| {
+                if let Err(e) = crate::backup::make_main() {
+                    eprintln!("backup: {e:#}");
+                }
+            });
             true.into()
         }
         // Show: the key through IPC only (never a GET), on the user's own click.

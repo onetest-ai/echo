@@ -111,10 +111,10 @@ pub const JOBS: &[Job] = &[
     },
     Job {
         id: "backup",
-        name: "Backup",
-        what: "Encrypts what changed in your data folder and settings on this computer and pushes it to your backup repository (no audio, no sign-ins)",
-        to: "Your backup repository",
-        fields: &[num("every", "Every (hours)", 1, 168, 24)],
+        name: "Backup & sync",
+        what: "Takes what your other computers changed and pushes what changed here, encrypted, to your backup repository (no audio, no sign-ins)",
+        to: "Your backup repository and your other computers",
+        fields: &[num("every", "Every (minutes)", 1, 1440, 10)],
     },
     Job {
         id: "live_notes",
@@ -173,8 +173,16 @@ pub fn on(id: &str) -> bool {
     settings()[id]["on"].as_bool().unwrap_or(false)
 }
 
-/// Is `id` paused now: its night setting on (or its default) and `now` within the night (`night_window`)?
+/// The jobs that read mail, chats and calendars and write for every computer: only the main one runs them
+/// (`backup::runs_shared_jobs`).
+const SHARED_JOBS: [&str; 4] = ["needs", "thread_sync", "fetch", "prep"];
+
+/// Is `id` paused now: on a computer that isn't the main one of those sharing a backup (a shared job), or its night
+/// setting on (or its default) and `now` within the night (`night_window`)?
 pub fn paused(id: &str, now: NaiveTime) -> bool {
+    if SHARED_JOBS.contains(&id) && !crate::backup::runs_shared_jobs() {
+        return true;
+    }
     let Some(Field { kind: FieldKind::Night { default }, .. }) = fields_of(id).and_then(|fs| fs.into_iter().find(|f| f.key == "night")) else { return false };
     settings()[id]["night"].as_bool().unwrap_or(default) && in_night(now)
 }
@@ -563,7 +571,7 @@ fn schedule(id: &str) -> Value {
         "needs" | "prep" => (crate::plugins::routines::every_words(number(id, "every")), "timer"),
         "brain_reader" => (format!("{} · {} a pass", crate::plugins::routines::every_words(number(id, "every")), number(id, "per_pass")), "timer"),
         "fetch" => (format!("{} a source", crate::plugins::routines::every_words(number(id, "every"))), "timer"),
-        "backup" => (crate::plugins::routines::every_words(number(id, "every") * 60), "timer"),
+        "backup" => (crate::plugins::routines::every_words(number(id, "every")), "timer"),
         "minutes" => (format!("{} min after a call", number(id, "delay")), "event"),
         "live_notes" => (format!("Every {} s during a call", number(id, "every_s")), "event"),
         _ => (next_words(id).map(|w| w[..1].to_uppercase() + &w[1..]).unwrap_or_default(), "event"),

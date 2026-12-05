@@ -176,9 +176,10 @@ pub fn sync() -> Result<store::Report> {
         }
         Err(e) => eprintln!("intake: feeding the index from the fact files: {e:#}"),
     }
-    // Thread sources (Teams channels, mail): only with a Microsoft 365 sign-in; their failures are
-    // kept per source (`brain/sources.json`) and never stop the calls' sync.
-    if crate::graph::account().is_some() {
+    // Thread sources (Teams channels, mail): only with a Microsoft 365 sign-in, and only on the main computer of those
+    // sharing a backup (the others index the facts it reads); their failures are kept per source
+    // (`brain/sources.json`) and never stop the calls' sync.
+    if crate::graph::account().is_some() && crate::backup::runs_shared_jobs() {
         match sources::sync(emb.as_ref().map(|e| e as &dyn embed::Embedder)) {
             Ok((read, s)) => {
                 r.touched.extend(s.touched);

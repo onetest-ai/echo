@@ -537,6 +537,7 @@ fn auto_answer_from(dir: &Path, missing: Option<&str>, running: bool, mut due_no
         Due::Not(NotDue::NotReady) => "Echo writes the minutes itself, 15 minutes after the call".to_string(),
         Due::Not(NotDue::Tried) => "the minutes were already written or tried for this call".to_string(),
         Due::Not(NotDue::Held) => "you asked for these minutes later: Write minutes when you want them".to_string(),
+        Due::Not(NotDue::Elsewhere) => "this call was recorded on another of your computers: its minutes are written there — or use Write minutes".to_string(),
     };
     json!({ "requested": false, "waiting": waiting, "reason": reason })
 }

@@ -238,8 +238,9 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<cli::app::AiCmd>,
     },
-    /// The encrypted backup of the data folder and settings to a git repository of yours: `echoctl backup set <repository>`,
-    /// `now`, `status`, `key` (the recovery key), `restore <repository>` on a new computer
+    /// Backup and sync: the data folder and settings, encrypted, in a git repository of yours that your computers share:
+    /// `echoctl backup set <repository>`, `now`, `status`, `main`, `key` (the recovery key), `restore <repository>` on
+    /// another computer
     Backup {
         #[command(subcommand)]
         cmd: Option<cli::backup::BackupCmd>,

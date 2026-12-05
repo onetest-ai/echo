@@ -356,8 +356,11 @@ pub fn run_loop(mut app: TargetApp, stop: Arc<AtomicBool>, on_state: impl Fn(UiS
             std::thread::spawn(|| {
                 let _ = crate::calendar::sync(true);
                 // Meetings of the user's threads nobody recorded that Teams transcribed (Needs you).
-                if let Err(e) = crate::teams_transcript::scan() {
-                    eprintln!("teams transcripts: {e:#}");
+                // Only on the main computer of those sharing a backup (it writes for all of them).
+                if crate::backup::runs_shared_jobs() {
+                    if let Err(e) = crate::teams_transcript::scan() {
+                        eprintln!("teams transcripts: {e:#}");
+                    }
                 }
             });
         }

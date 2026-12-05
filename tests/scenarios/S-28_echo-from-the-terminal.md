@@ -18,6 +18,7 @@ cases:
   - tests/cases/cli/TC-017_read-inside-a-run-reads-the-calls-it-may-and-says-why-not.md
   - tests/cases/cli/TC-022_echos-mcp-server-offers-only-the-search-tools.md
   - tests/cases/cli/TC-025_a-backup-restored-on-a-new-computer-brings-back-data-and-settings-without-audio-or-sign-ins.md
+  - tests/cases/cli/TC-026_two-computers-sharing-a-backup-stay-the-same-and-the-main-one-wins-a-clash.md
 auto: [tests/auto/specs/S-28.spec.mjs]
 ---
 
@@ -63,7 +64,8 @@ Done once, before stage 1, timed as the stage `prelude`.
 | 11 | `cli/TC-012_delete-restore-and-note-from-the-cli.md` | — | Batches: steps 2–3; steps 5–6; steps 8–9 |
 | 12 | `cli/TC-017_read-inside-a-run-reads-the-calls-it-may-and-says-why-not.md` | — | Steps 1–6 in one call (read only; the calls it reads, Globex pilot scoping and the older Acme weekly sync, are ones stages 6–11 leave as built) |
 | 13 | `cli/TC-022_echos-mcp-server-offers-only-the-search-tools.md` | — | Last: it turns Intake on and indexes the calls (step 10 turns it off). Batches: steps 1–3; steps 5–9 after step 4 gave the hit |
-| 14 | `cli/TC-025_a-backup-restored-on-a-new-computer-brings-back-data-and-settings-without-audio-or-sign-ins.md` | — | Last: its step 1 points the shell at new folders. Batches: the preconditions; steps 1–2; steps 3–5; steps 6–7 |
+| 14 | `cli/TC-025_a-backup-restored-on-a-new-computer-brings-back-data-and-settings-without-audio-or-sign-ins.md` | — | Its step 1 points the shell at new folders (that shell only). Batches: the preconditions; steps 1–2; steps 3–5; steps 6–7 |
+| 15 | `cli/TC-026_two-computers-sharing-a-backup-stay-the-same-and-the-main-one-wins-a-clash.md` | — | Last: computer A is the scenario's data, its own repository. Batches: the preconditions and step 1; steps 2–5; steps 6–8 |
 
 ## Notes
 - The read stages (1–5) come before the ones that change data; each changing stage restores what it changed, except stage 9 (the work of Acme rollout: a criterion met, a move accepted, a merge rejected, a task made and deleted).

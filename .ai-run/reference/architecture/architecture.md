@@ -19,7 +19,7 @@ in the same PR. The rules are in `.ai-run/guides/architecture/architecture.md`.
 | Recall (Intake and search) | `intake/` (feature `intake`; `brain` is its alias) |
 | Echo plugins | `plugins.rs`, `jshost.rs`, `web/` (a page read as Markdown, the public-address check, the render gate proxy, the render child `web/render/`), `netif/` (this computer's own addresses), `claudejob.rs`, `share.rs` (feature `js`) |
 | Claude Code plugin | `plugin/` |
-| Backup | `backup.rs` (sealing, the repository, restore, Echo's job `backup`), `cli/backup.rs`; Settings → Backup: `window/backup.rs`, `ui/app/36-backup.js`, `ui/css/36-backup.css` |
+| Backup and sync | `backup.rs` (what goes and where: `place`; sealing, git, the main computer: `runs_shared_jobs`, Echo's job `backup`), `backup/sync.rs` (a pass), `backup/restore.rs` (restore or join), `cli/backup.rs`; Settings → Backup & sync: `window/backup.rs`, `ui/app/36-backup.js`, `ui/css/36-backup.css` |
 | Traces | `telemetry.rs`, `telemetry/receiver.rs`, `cli/traces.rs`; Settings → Activity: `window/activity.rs`, `ui/app/35-activity.js`, `ui/css/35-activity.css` |
 
 ## Feature gates
@@ -83,7 +83,7 @@ reads the data folder's files.
   `projectsync::start_scheduler`) and reports through a state file the window polls.
 - Echo's own background jobs are listed in `jobs::JOBS`: Needs you now (`needs`), the thread sync (`thread_sync`), the
   threads' mail and chat fetch (`fetch`), minutes (`minutes`), meeting prep with meeting types and task modes (`prep`),
-  Recall's indexing with its mail reader (`brain_reader`), the backup (`backup`, on once a repository is set) and live notes (`live_notes`). Each has fields, a number
+  Recall's indexing with its mail reader (`brain_reader`), backup and sync (`backup`, on once a repository is set; of computers sharing one, the thread sync, the fetch, Needs you now, prep, Intake's mail and channel reading and plugins' routines run only on the main computer: `backup::runs_shared_jobs`) and live notes (`live_notes`). Each has fields, a number
   (with its range and default), `night` (paused in `jobs::night_window`, 22:30–07:00; on by default for Needs you now,
   the thread sync and the fetch, off for prep and Recall) and `model` (haiku, sonnet or opus, which each profile maps;
   empty: the job's own default). A job reads its settings on every tick (`jobs::number`, `jobs::paused`;

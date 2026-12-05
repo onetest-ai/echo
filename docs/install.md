@@ -127,25 +127,42 @@ If the minutes fail, the Minutes tab says why and **Show log** shows what Claude
 - **Intake:** Settings → Intake → **Use Intake** (off by default). It reads your threads' mail and channels into
   facts, and indexes them with your calls and folders for search and for Claude.
 
-## Backing up, and moving to a new computer
+## Backup, and Echo the same on all your computers
 
-Settings → **Backup** keeps your Echo setup in a git repository of yours, so a reinstalled or new computer gets it back.
+Settings → **Backup & sync** keeps your Echo setup in a git repository of yours. A reinstalled computer gets it back,
+and all your computers share it, so Echo is the same on each.
 
-- **What goes:** calls' transcripts, minutes and notes, threads and their work, people, Intake's facts, templates,
-  dashboards, plugins and their data, and Echo's settings.
+- **What goes, shared by every computer:** calls' transcripts, minutes and notes, threads and their work, people,
+  Intake's facts, templates, plugins and their data, dashboards, the Today layout and the jobs' settings.
+- **Each computer's own:** AI profiles (without tokens) and the window's layout. These are backed up but never
+  shared.
 - **What stays out:** audio, speech models, search indexes (rebuilt), sign-ins and tokens.
 - **Encrypted:** every file is encrypted on your computer before git sees it, its name too. Without your **recovery
-  key** nobody can read the backup, Echo included. Keep the key in your password manager (Settings → Backup → Show).
+  key** nobody can read the backup, Echo included. Keep the key in your password manager (Settings → Backup & sync →
+  Show).
 - **Set up:** make an empty, private repository (GitHub, GitLab, or a folder on another disk), paste its address in
-  Settings → Backup, press **Save**, then **Back up now**. Echo backs up again every day while it runs. Git pushes with
-  your own sign-in (`gh auth login`, or an SSH key).
-- **Restore:** on the new computer install Echo and git, sign git in, and before starting Echo run:
+  Settings → Backup & sync, press **Save**, then **Sync now**. Echo syncs every 10 minutes while it runs. Git pushes
+  with your own sign-in (`gh auth login`, or an SSH key).
+- **Another computer, or a reinstalled one:** install Echo and git, sign git in, and before starting Echo run:
 
   ```
   echoctl backup restore <repository address>
   ```
 
-  Paste the recovery key when asked, then start Echo and sign in again (Microsoft 365, AI profiles, plugins).
+  Paste the recovery key when asked, and say which computer this is:
+  - `--as <name>` takes the place of a reinstalled computer, its own settings with it;
+  - `--new` joins as another computer, starting from the main computer's settings;
+  - `--replace` sets aside calls already on this computer.
+
+  Then start Echo and sign in again (Microsoft 365, AI profiles, plugins).
+- **The main computer** reads mail, chats and calendars for everyone. The thread sync, Needs you now, prep, Intake's
+  reading and plugins' routines run only there. The first computer is the main one; any other can take over (Settings →
+  Backup & sync → **Make this the main computer**). A call's minutes are written on the computer that recorded it.
+- **Changed on two computers at once:** the main computer's copy wins, and the other is kept in the backup folder
+  (`backup/conflicts/` in Echo's settings folder) for 30 days.
+- **Many files gone at once** (more than 25, and more than a tenth): they stay on your other computers until you confirm
+  (Settings → Backup & sync → **Remove them everywhere**, or `echoctl backup now --allow-deletions`); everything else
+  keeps syncing. Files a sync removes are kept for 30 days (`.echo/sync-removed/` in the data folder).
 
 ## Troubleshooting
 
