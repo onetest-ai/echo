@@ -7,7 +7,8 @@
 //!   sealed file. A file removed, replaced or put back from an older commit by anyone without the key fails it, and
 //!   nothing is taken.
 //! - A file changed here since the last pass is sent; one changed in the repository since that commit is taken; one
-//!   changed on both keeps the main computer's copy, the other set aside in `backup/conflicts/<time>/`. A file gone on
+//!   changed on both keeps the main computer's copy, the other set aside in `backup/conflicts/<time>/` — but a
+//!   thread's work log, an append-only log, which keeps both computers' events (`ledger::merge_logs`). A file gone on
 //!   one side goes on the other unless it changed there — moved aside (`removed_dir`), never deleted — and more than
 //!   `MANY_GONE` gone here at once wait for the user's yes (the rest of the pass goes on).
 //! - A file is taken only under the lock its writer in Echo holds (a thread's work, a call's meta.json), and only when it
@@ -83,6 +84,8 @@ pub(super) struct Done {
     pub removed: usize,
     pub pulled: usize,
     pub conflicts: usize,
+    /// Threads' work logs changed on two computers, merged into one.
+    pub merged: usize,
     pub left: BTreeMap<&'static str, u64>,
     pub pushed: bool,
     /// Files gone here that wait for the user's yes before they go on every computer.
@@ -364,7 +367,7 @@ pub(super) fn pass(remote: &str, first: Option<&First>) -> Result<Done> {
     collect(Root::Data, &home, Some(&config), &mut found, &mut left)?;
     collect(Root::Config, &config, Some(&home), &mut found, &mut left)?;
     let mut local: BTreeMap<String, Local> = found.into_iter().map(|(l, path, md, at)| (l, Local { path, size: md.len(), mtime: mtime(&md), mine: at == Place::Mine })).collect();
-    let (pulled, conflicts, held) = take(&repo, &keys, &mut st, &mut local, &mut left, Taking { all_changes: &all_changes, first, my_area: &my_area, i_am_main })?;
+    let (pulled, conflicts, merged, held) = take(&repo, &keys, &mut st, &mut local, &mut left, Taking { all_changes: &all_changes, first, my_area: &my_area, i_am_main })?;
     if !st.waiting.is_empty() {
         *left.entry("waiting for the next pass").or_default() += st.waiting.len() as u64;
     }
@@ -374,7 +377,7 @@ pub(super) fn pass(remote: &str, first: Option<&First>) -> Result<Done> {
     st.seq = manifest.as_ref().map_or(st.seq, |m| m.0.max(st.seq));
     st.sealed = sealed.clone();
     st.home = Some(home);
-    send(&repo, &keys, &me, st, local, left, Sending { sealed, manifest: manifest.is_some(), main: main.as_deref(), allowed, pulled, conflicts, held })
+    send(&repo, &keys, &me, st, local, left, Sending { sealed, manifest: manifest.is_some(), main: main.as_deref(), allowed, pulled, conflicts, merged, held })
 }
 
 /// How a pass takes what the others changed.
@@ -385,9 +388,10 @@ struct Taking<'a> {
     i_am_main: bool,
 }
 
-/// Take what the others changed — and what waited from earlier passes: (taken, conflicts, the paths that wait, so this
-/// pass never sends its own copy over them).
-fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, Local>, left: &mut BTreeMap<&'static str, u64>, t: Taking) -> Result<(usize, usize, std::collections::BTreeSet<String>)> {
+/// Take what the others changed — and what waited from earlier passes: (taken, conflicts, work logs merged, the paths
+/// that wait, so this pass never sends its own copy over them).
+#[allow(clippy::type_complexity)]
+fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, Local>, left: &mut BTreeMap<&'static str, u64>, t: Taking) -> Result<(usize, usize, usize, std::collections::BTreeSet<String>)> {
     let (home, config) = (paths::home(), paths::config_dir());
     let seed_area = t.first.and_then(|f| f.seed.as_ref()).map(|s| format!("computers/{s}/"));
     let wanted = |p: &str| p.starts_with("shared/") || seed_area.as_deref().is_some_and(|s| p.starts_with(s) && !p.ends_with("/info"));
@@ -398,7 +402,7 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
     let at = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     let blob_of = |logical: &str, mine: bool| keys.blob(if mine { t.my_area } else { "shared" }, logical);
     let by_blob: HashMap<String, String> = st.files.iter().map(|(l, e)| (blob_of(l, e.mine), l.clone())).collect();
-    let (mut pulled, mut conflicts) = (0, 0);
+    let (mut pulled, mut conflicts, mut merged) = (0, 0, 0);
     let mut held = std::collections::BTreeSet::new();
     let mut wait = |st: &mut State, blob: &str, logical: Option<&str>| {
         st.waiting.insert(blob.to_string());
@@ -458,6 +462,35 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
         let mut look_again = false;
         if here.as_deref() == Some(their_sha.as_str()) {
             // The same on both.
+        } else if changed_here && t.first.is_none() && work_log(&logical).is_some_and(|_| found_here.is_some()) {
+            // A thread's work log changed on both: one log of both computers' events (`ledger::merge_logs`), sent on.
+            let ours = found_here.and_then(|l| fs::read(&l.path).ok()).unwrap_or_default();
+            let Some(both) = crate::ledger::merge_logs(&String::from_utf8_lossy(&theirs), &String::from_utf8_lossy(&ours)) else {
+                // Not two appends to one log: the main computer's copy, as for any file.
+                if t.i_am_main {
+                    conflicts += 1;
+                    set_aside(&at, &logical, &theirs);
+                    look_again = true;
+                } else {
+                    if !put(&logical, &to, &theirs, found_here)? {
+                        wait(st, blob, Some(&logical));
+                        continue;
+                    }
+                    conflicts += 1;
+                    set_aside(&at, &logical, &ours);
+                }
+                let md = fs::metadata(&to)?;
+                local.insert(logical.clone(), Local { path: to, size: md.len(), mtime: mtime(&md), mine: seeded });
+                let e = if look_again { Entry { size: u64::MAX, mtime: 0, sha: their_sha, mine: seeded } } else { Entry { size: md.len(), mtime: mtime(&md), sha: their_sha, mine: seeded } };
+                st.files.insert(logical, e);
+                continue;
+            };
+            if !put(&logical, &to, both.as_bytes(), found_here)? {
+                wait(st, blob, Some(&logical));
+                continue;
+            }
+            merged += 1;
+            look_again = true;
         } else if changed_here && t.first.is_none() {
             if t.i_am_main {
                 conflicts += 1;
@@ -492,7 +525,12 @@ fn take(repo: &Path, keys: &Keys, st: &mut State, local: &mut BTreeMap<String, L
         let e = if look_again { Entry { size: u64::MAX, mtime: 0, sha: their_sha, mine: seeded } } else { Entry { size: md.len(), mtime: mtime(&md), sha: their_sha, mine: seeded } };
         st.files.insert(logical, e);
     }
-    Ok((pulled, conflicts, held))
+    Ok((pulled, conflicts, merged, held))
+}
+
+/// The thread a work log (`data/projects/<id>/ledger/events.jsonl`) is of.
+fn work_log(logical: &str) -> Option<&str> {
+    logical.strip_prefix("data/projects/")?.strip_suffix("/ledger/events.jsonl").filter(|id| !id.contains('/'))
 }
 
 /// A file's hash as it would be sealed: the last pass's when its size and time are as they were.
@@ -511,6 +549,7 @@ struct Sending<'a> {
     allowed: bool,
     pulled: usize,
     conflicts: usize,
+    merged: usize,
     /// What waits to be taken: never sent from here meanwhile.
     held: std::collections::BTreeSet<String>,
 }
@@ -619,7 +658,7 @@ fn send(repo: &Path, keys: &Keys, me: &Computer, mut st: State, local: BTreeMap<
     st.commit = git(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]).ok().map(|s| s.trim().to_string()).or(st.commit);
     st.save()?;
     save_group(repo, keys)?;
-    Ok(Done { files: st.files.len(), changed: real_changes, removed: gone.len(), pulled: s.pulled, conflicts: s.conflicts, left, pushed, held_deletions: held_gone })
+    Ok(Done { files: st.files.len(), changed: real_changes, removed: gone.len(), pulled: s.pulled, conflicts: s.conflicts, merged: s.merged, left, pushed, held_deletions: held_gone })
 }
 
 /// This computer's `info` (its name, when it last synced, its Echo) when something changed or hours passed, and the

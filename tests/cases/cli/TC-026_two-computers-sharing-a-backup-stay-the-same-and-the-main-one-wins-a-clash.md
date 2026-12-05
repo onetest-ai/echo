@@ -1,6 +1,6 @@
 ---
 id: TC-026
-title: Two computers sharing a backup take each other's changes, keep their own settings, settle a file changed on both by the main computer's copy, and pass the main role on
+title: Two computers sharing a backup take each other's changes, keep their own settings, settle a file changed on both by the main computer's copy, keep both computers' work in a thread, and pass the main role on
 priority: high
 type: functional
 requirements: [F-SET-28, F-SET-29, F-SET-26]
@@ -35,6 +35,7 @@ tags: [cli, backup, sync]
 | 6 | `echo "A's me" > <dir>/home/.echo/me.md`; `echo "B's me" > <dir>/b-home/.echo/me.md`; `A $E backup now`; `B $E backup now` | B's `conflicts` 1; `<dir>/b-home/.echo/me.md` reads "A's me" (the main computer's copy); `grep -rl "B's me" <dir>/b-config/backup/conflicts` names it |
 | 7 | `ls <dir>/b-config/ai.json <dir>/config/ai.json 2>&1`; `B $E ai list` | B has its own `ai.json` (from A's, with no token in it); a change to it stays on B (it is B's own) |
 | 8 | `B $E backup main`; `A $E backup now`; `A $E backup status` | B's answer `ok` true; A's status has `main` B's id |
+| 9 | Both change the acme-rollout thread's work before either syncs: `L="$E project ledger acme-rollout"`; `T=$(A $L tree | python3 -c "import json,sys;print(next(k for k,n in json.load(sys.stdin)['nodes'].items() if n['kind']=='task' and n['state']!='done'))")`; `A $L edit '{"op":"create","kind":"task","title":"Studio task","parent":"<a story of the thread>","internal_owner":"Me"}'`; `B $L edit '{"op":"create","kind":"task","title":"Laptop task","parent":"<the same story>","internal_owner":"Me"}'`; `B $L set $T --state done`; then `A $E backup now`; `B $E backup now`; `A $E backup now` (write `$L` as a function in zsh: `L() { $E project ledger acme-rollout "$@"; }`) | B's pass says `merged` 1 and `conflicts` 0; on both, `$L tree` has "Studio task" and "Laptop task" with two different ids, and `$T` done |
 
 ## Expected Final State
 Both computers hold the same calls and threads; each has its own settings; B is the main computer.

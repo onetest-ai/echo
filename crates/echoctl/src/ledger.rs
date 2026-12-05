@@ -34,11 +34,13 @@ mod apply;
 mod chat;
 mod edits;
 mod mail;
+mod merge;
 mod plugin;
 pub use apply::*;
 pub use chat::*;
 pub use edits::*;
 pub use mail::*;
+pub use merge::*;
 pub use plugin::*;
 
 const STATUS: [&str; 9] = ["held", "done", "progress", "blocked", "cancelled", "reopen", "due", "delayed", "reassign"];

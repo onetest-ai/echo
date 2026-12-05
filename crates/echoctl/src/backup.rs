@@ -663,7 +663,7 @@ pub fn back_up() -> Result<Value> {
         let _ = fs::remove_file(dir().join("first.json"));
     }
     let s = match &r {
-        Ok(d) => json!({ "at": started.to_rfc3339(), "ok": true, "files": d.files, "changed": d.changed, "removed": d.removed, "pulled": d.pulled, "conflicts": d.conflicts, "held_deletions": d.held_deletions, "left_out": d.left, "pushed": d.pushed }),
+        Ok(d) => json!({ "at": started.to_rfc3339(), "ok": true, "files": d.files, "changed": d.changed, "removed": d.removed, "pulled": d.pulled, "conflicts": d.conflicts, "merged": d.merged, "held_deletions": d.held_deletions, "left_out": d.left, "pushed": d.pushed }),
         Err(e) => json!({ "at": started.to_rfc3339(), "ok": false, "error": format!("{e:#}") }),
     };
     paths::write_atomic(&dir().join("status.json"), &serde_json::to_vec_pretty(&s)?)?;
@@ -683,8 +683,8 @@ fn due(now: chrono::DateTime<chrono::Local>) -> bool {
 pub fn run_job() {
     let run = crate::jobs::begin("backup");
     match back_up() {
-        Ok(s) if s["changed"] == 0 && s["pulled"] == 0 && s["removed"] == 0 && s["held_deletions"] == 0 => run.done(None),
-        Ok(s) => run.done(Some(format!("{} files: {} sent, {} taken, {} conflicts", s["files"], s["changed"], s["pulled"], s["conflicts"]))),
+        Ok(s) if s["changed"] == 0 && s["pulled"] == 0 && s["removed"] == 0 && s["merged"] == 0 && s["held_deletions"] == 0 => run.done(None),
+        Ok(s) => run.done(Some(format!("{} files: {} sent, {} taken, {} merged, {} conflicts", s["files"], s["changed"], s["pulled"], s["merged"], s["conflicts"]))),
         Err(e) => {
             eprintln!("backup: {e:#}");
             run.failed(&format!("{e:#}"));
@@ -977,7 +977,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_changed_on_both_keeps_the_main_computers_copy_and_this_computers_own_settings_stay_its_own() {
+    fn a_file_changed_on_both_keeps_the_main_computers_copy_a_threads_work_log_keeps_both_and_own_settings_stay() {
         let (_env, root) = testenv::folders("backup-conflict");
         let (remote, key) = computer_a(&root);
         put(&paths::home().join("projects/acme-ops/ledger/events.jsonl"), "{\"n\":1}\n");
@@ -997,15 +997,16 @@ mod tests {
         back_up().unwrap();
         testenv::computer(&root, "b");
         let s = back_up().unwrap();
-        assert_eq!(s["conflicts"], 2, "{s}");
+        assert_eq!((s["conflicts"].as_u64(), s["merged"].as_u64()), (Some(1), Some(1)), "{s}");
         assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), r#"{"name":"studio's"}"#, "the main computer's copy");
-        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n", "a thread's work log as the main computer has it");
+        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n{\"n\":\"b\"}\n", "a thread's work log keeps both computers' events");
         let aside = all_bytes(&dir().join("conflicts"));
         assert!(aside.iter().any(|(_, b)| b == br#"{"name":"laptop's"}"#), "the laptop's copy set aside: {aside:?}");
         let cfg = read(&paths::home().join(".echo/config.json"));
         assert!(cfg.contains("uk") && cfg.contains("\"use_gpu\": false"), "A's languages, B's own GPU setting: {cfg}");
         testenv::computer(&root, "a");
         back_up().unwrap();
+        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n{\"n\":\"b\"}\n", "the same log on both");
         assert_eq!(read(&paths::home().join("projects/acme-ops/profile.json")), r#"{"name":"studio's"}"#);
         assert_eq!(serde_json::from_str::<Value>(&read(&paths::home().join(".echo/config.json"))).unwrap()["use_gpu"], true, "A keeps its own");
     }
@@ -1073,9 +1074,11 @@ mod tests {
         assert_eq!(s["changed"], 0, "B's copy isn't sent over A's while it waits: {s}");
         drop(lock);
         let s = back_up().unwrap();
-        assert_eq!(s["conflicts"], 1, "{s}");
-        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n", "A's, the main computer's");
-        assert!(all_bytes(&dir().join("conflicts")).iter().any(|(_, b)| b.ends_with(b"\"b\"}\n")), "B's set aside");
+        assert_eq!(s["merged"], 1, "{s}");
+        assert_eq!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")), "{\"n\":1}\n{\"n\":\"a\"}\n{\"n\":\"b\"}\n", "A's events, then B's");
+        testenv::computer(&root, "a");
+        back_up().unwrap();
+        assert!(read(&paths::home().join("projects/acme-ops/ledger/events.jsonl")).ends_with("{\"n\":\"b\"}\n"), "B's edit reached the main computer");
     }
 
     #[test]
