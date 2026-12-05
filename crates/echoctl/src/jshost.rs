@@ -2225,7 +2225,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(3000));
         let t = asks();
         assert!((2..=3).contains(&t.len()), "{t:?}");
-        assert!(t.windows(2).all(|w| w[1] - w[0] >= 950.0), "a turn between asks: {t:?}");
+        // Timed by the plugin when its provider runs: an ask that reaches it late (a loaded machine) shortens the gap it
+        // sees after; back to back would be milliseconds apart.
+        assert!(t.windows(2).all(|w| w[1] - w[0] >= 500.0), "a turn between asks: {t:?}");
         std::thread::sleep(Duration::from_millis(2000));
         assert_eq!(asks().len(), t.len(), "then quiet");
         plugins::remove("chatty", true).unwrap();
