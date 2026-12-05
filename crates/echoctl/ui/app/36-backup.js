@@ -14,12 +14,13 @@ const BackupView = (() => {
     const days = Math.round((day(now) - day(d)) / 864e5)
     return days === 0 ? `today ${hm}` : days === 1 ? `yesterday ${hm}` : `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${hm}`
   }
-  /** The last pass: {ok, text, left} — what it sent and took, or why it failed; what it left out, by kind. */
-  function last(s, now = new Date()) {
+  /** The last pass: {ok, text, left} — what it sent and took, or why it failed; what it left out, by kind. `waiting`: the
+   * changes still waiting for a choice now (one chosen since the pass no longer counts). */
+  function last(s, now = new Date(), waiting = null) {
     if (!s || !s.at) return { ok: null, text: 'Not backed up yet.', left: '', held: '' }
     if (!s.ok) return { ok: false, text: `Failed ${when(s.at, now)}: ${s.error || 'no reason given'}`, left: '', held: '' }
-    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = Number(s.conflicts || 0), both = Number(s.merged || 0)
-    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, both && `${n(both)} thread${both === 1 ? '' : 's'}' work changed on two computers, kept from both`, clash && `${n(clash)} changed on two computers, waiting for your choice`].filter(Boolean)
+    const sent = Number(s.changed || 0) + Number(s.removed || 0), taken = Number(s.pulled || 0), clash = waiting == null ? Number(s.conflicts || 0) : Math.min(Number(s.conflicts || 0), waiting), both = Number(s.merged || 0)
+    const did = [sent && `${n(sent)} sent`, taken && `${n(taken)} taken from your other computers`, both && `${n(both)} file${both === 1 ? '' : 's'} changed on two computers, kept from both`, clash && `${n(clash)} changed on two computers, waiting for your choice`].filter(Boolean)
     const text = `${when(s.at, now)} · ${n(s.files)} file${s.files === 1 ? '' : 's'}, ${did.length ? did.join(', ') : 'nothing changed'}`
     const left = Object.entries(s.left_out || {}).filter(([, c]) => c > 0).map(([k, c]) => `${n(c)} ${WHY[k] ? WHY[k][c === 1 ? 0 : 1] : k}`).join(', ')
     const held = Number(s.held_deletions || 0)
@@ -87,7 +88,7 @@ function backupSettings() {
   const repo = `<input class="set-in bk-remote" data-bk-remote value="${esc(typed)}" placeholder="https://github.com/you/echo-backup.git" aria-label="Backup repository">`
     + `<button class="btn" data-bk-save${typed.trim() && typed.trim() !== (d.remote || '') ? '' : ' disabled'}>Save</button>`
     + (d.remote ? `<button class="btn" data-bk-off>Stop</button>` : '')
-  const l = BackupView.last(d.last)
+  const l = BackupView.last(d.last, new Date(), (d.conflicts || []).length)
   const lastSub = `${l.ok === false ? `<span class="warn">${esc(l.text)}</span>` : esc(l.text)}${l.left ? `<br>${esc(l.left)}` : ''}`
   const now = d.remote ? `<button class="btn primary" data-bk-now${busy ? ' disabled' : ''}>${busy ? 'Syncing…' : 'Sync now'}</button>` : ''
   const key = BK.key ? `<code class="bk-key">${esc(BK.key)}</code>` : ''
