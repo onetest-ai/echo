@@ -70,6 +70,9 @@ const PANEL_VIEWS = []
 const Layout = (() => {
   const AREAS = ['right', 'bottom']
   const SIZE = { right: 320, bottom: 220 }
+  // A panel is as large as it was dragged; drawn, it leaves the page this much (`effective`), so a size saved on a
+  // large screen fits a smaller window. MAX only keeps a saved number sane.
+  const KEEP = { right: 360, bottom: 200 }, MAX = 8000
   // `bar`: the activity bar, folded to its icons (the default) or open with their names.
   const fresh = () => ({ right: { open: false, size: SIZE.right, active: null }, bottom: { open: false, size: SIZE.bottom, active: null }, views: {}, bar: { open: false } })
   let L = fresh()
@@ -83,7 +86,7 @@ const Layout = (() => {
       if (!o || typeof o !== 'object') return
       for (const a of AREAS) {
         const s = o[a] || {}
-        L[a] = { open: typeof s.open === 'boolean' ? s.open : L[a].open, size: num(s.size, 160, 900, SIZE[a]), active: typeof s.active === 'string' ? s.active : null }
+        L[a] = { open: typeof s.open === 'boolean' ? s.open : L[a].open, size: num(s.size, 160, MAX, SIZE[a]), active: typeof s.active === 'string' ? s.active : null }
       }
       for (const [id, v] of Object.entries(o.views || {})) if (v && AREAS.includes(v.area)) L.views[id] = { area: v.area }
       if (o.bar && typeof o.bar.open === 'boolean') L.bar.open = o.bar.open
@@ -109,7 +112,7 @@ const Layout = (() => {
     /** The activity bar: open with its names, or folded to its icons. */
     toggleBar() { L.bar.open = !L.bar.open },
     /** A panel dragged to `size` px (null: back to its default). */
-    resize(area, size) { if (AREAS.includes(area)) L[area].size = size == null ? SIZE[area] : num(size, 160, 900, SIZE[area]) },
+    resize(area, size) { if (AREAS.includes(area)) L[area].size = size == null ? SIZE[area] : num(size, 160, MAX, SIZE[area]) },
     show(id, known) { const a = this.area(id, known); if (a) { L[a].open = true; L[a].active = id } },
     /** Forget views that no longer exist (a plugin removed). */
     prune(known) { for (const id of Object.keys(L.views)) if (!known.some((v) => v.id === id)) delete L.views[id] },
@@ -123,7 +126,7 @@ const Layout = (() => {
       for (const a of AREAS) {
         const ids = this.views(a, known)
         const active = ids.includes(L[a].active) ? L[a].active : ids[0] || null
-        out[a] = { views: ids, active, shown: ids.length > 0 && L[a].open, size: L[a].size }
+        out[a] = { views: ids, active, shown: ids.length > 0 && L[a].open, size: Math.max(160, Math.min(L[a].size, (a === 'right' ? width : height) - KEEP[a])) }
       }
       if (out.narrow && !overlay) out.right.shown = false
       out.right.overlay = out.right.shown && out.narrow

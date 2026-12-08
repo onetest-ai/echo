@@ -152,8 +152,15 @@ test('a panel dragged to a size keeps it (within bounds), and a reset gives the 
   Layout.load({})
   Layout.resize('right', 512)
   assert.equal(Layout.effective(1180, 760, VIEWS).right.size, 512)
-  Layout.resize('right', 5000)
-  assert.equal(Layout.toJSON().right.size, 900)
+  // As wide as dragged on a wide screen; drawn in a smaller window, it leaves the page 360 px.
+  Layout.resize('right', 1600)
+  assert.equal(Layout.toJSON().right.size, 1600)
+  assert.equal(Layout.effective(2560, 1400, VIEWS).right.size, 1600)
+  assert.equal(Layout.effective(1180, 760, VIEWS).right.size, 820)
+  Layout.resize('bottom', 900)
+  assert.equal(Layout.effective(1180, 760, VIEWS).bottom.size, 560)
+  Layout.resize('right', 99999)
+  assert.equal(Layout.toJSON().right.size, 8000)
   Layout.resize('bottom', 10)
   assert.equal(Layout.toJSON().bottom.size, 160)
   Layout.resize('right', null)
@@ -187,7 +194,7 @@ test('a layout saved showing a view that is gone (Today\'s Meeting, now a popove
 test('malformed saved values fall back to the defaults', () => {
   Layout.load({ right: { open: 'yes', size: 99999, active: 4 }, bottom: { size: 'big' }, views: { claude: { area: 'left' } } })
   const j = Layout.toJSON()
-  assert.deepEqual(j.right, { open: false, size: 900, active: null }) // 'yes' isn't a choice: the default
+  assert.deepEqual(j.right, { open: false, size: 8000, active: null }) // 'yes' isn't a choice: the default
   assert.equal(j.bottom.size, 220)
   assert.deepEqual(j.views, {})
 })
