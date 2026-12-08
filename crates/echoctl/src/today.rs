@@ -826,7 +826,8 @@ mod tests {
     #[test]
     fn minutes_are_new_until_opened_and_say_what_they_hold() {
         let (_env, home) = paths::testenv::folders("today-minutes");
-        let dir = home.join("calls").join("2026-11-05_100000-acme-sync");
+        // Today's call: what was seen is kept for a month, so a fixed date would be forgotten as the clock moves on.
+        let dir = home.join("calls").join(format!("{}_100000-acme-sync", Local::now().format("%Y-%m-%d")));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("notes.md"), "# Acme sync\n\n## Decisions\n- Pilot in Berlin\n- SSO first\n\n## Open questions\n- Who signs off?\n").unwrap();
         fs::write(dir.join(calls::ACTIONS), r#"[{"id": "a1", "task": "Send the diagram"}]"#).unwrap();

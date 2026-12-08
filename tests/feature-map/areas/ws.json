@@ -32,7 +32,7 @@
   },
   {
    "id": "F-WS-04",
-   "feature": "The right and bottom panels show their views as tabs; a view moves to the other panel, the panel closes and resizes; the right panel starts closed at every window open and keeps its last tab",
+   "feature": "The right and bottom panels show their views as tabs; a view moves to the other panel, the panel closes and resizes (as far as the page keeps 360 px wide, the bottom one 200 px high; a size dragged on a large window is kept, drawn smaller where the window is smaller); the right panel starts closed at every window open and keeps its last tab",
    "priority": "medium",
    "check": "agent",
    "axes": [
