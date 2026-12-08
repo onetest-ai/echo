@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.14",
+    "items": [
+      { "icon": "layout", "title": "Wider side panel", "text": "Drag the right panel as wide as your screen allows, and it fits a smaller window by itself.", "open": "today" }
+    ]
+  },
+  {
     "version": "0.10.13",
     "items": [
       { "icon": "shield", "title": "Back up Echo to your own repository", "text": "Echo keeps an encrypted copy of your calls, threads and settings in a private git repository of yours, ready to restore after a reinstall.", "open": "settings/backup" },
