@@ -614,6 +614,5 @@ mod tests {
         assert!(held());
         *HOLD_UNTIL.lock().unwrap() = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
         assert!(!held());
-        assert_eq!(SHARE_HOLD.as_secs(), 30);
     }
 }

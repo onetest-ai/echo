@@ -50,6 +50,8 @@ extern "C" {
     static kCFBooleanTrue: CFTypeRef;
 }
 const K_CF_NUMBER_DOUBLE: isize = 13;
+/// `kAXErrorInvalidUIElement`: the element is gone (its window closed).
+const K_AX_ERROR_INVALID_UI_ELEMENT: i32 = -25202;
 
 /// An owned AX element (released on drop).
 pub struct Element(AXUIElementRef);
@@ -89,6 +91,17 @@ impl Element {
         (err == 0 && !out.is_null()).then_some(out)
     }
 
+    /// The element no longer exists (its window closed) — not a busy app that didn't answer in time.
+    fn gone(&self) -> bool {
+        let attr = cfstr("AXRole");
+        let mut out: CFTypeRef = std::ptr::null();
+        let err = unsafe { AXUIElementCopyAttributeValue(self.0, Retained::as_ptr(&attr).cast(), &mut out) };
+        if !out.is_null() {
+            unsafe { CFRelease(out) };
+        }
+        err == K_AX_ERROR_INVALID_UI_ELEMENT
+    }
+
     /// In a pool of its own: the readers run on worker threads whose pool never drains, and both AX and the
     /// UTF-8 conversion autorelease — hours of polling held gigabytes (2026-11-04: 7.6 GB after 2.5 h).
     fn attr(&self, name: &str) -> Option<Attr> {
@@ -114,11 +127,12 @@ impl Element {
         }
     }
 
-    /// Ask a Chromium-based app (Teams' WebView) to expose its web content to accessibility: `AXManualAccessibility`
-    /// alone — `AXEnhancedUserInterface` (VoiceOver's) makes every read heavier for Teams (#903, #934).
+    /// Ask Chromium/WebKit-based apps to expose their web content to accessibility.
     pub fn enable_web_accessibility(&self) {
-        let attr = cfstr("AXManualAccessibility");
-        unsafe { AXUIElementSetAttributeValue(self.0, Retained::as_ptr(&attr).cast(), kCFBooleanTrue) };
+        for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
+            let attr = cfstr(name);
+            unsafe { AXUIElementSetAttributeValue(self.0, Retained::as_ptr(&attr).cast(), kCFBooleanTrue) };
+        }
     }
 }
 
@@ -278,6 +292,8 @@ pub struct MuteWatch {
     app: Element,
     button: Option<Element>,
     last_search: Option<Instant>,
+    /// The state last read: kept while reads are held off, the button gone with the call window (#934).
+    last: Option<bool>,
 }
 
 impl MuteWatch {
@@ -286,24 +302,33 @@ impl MuteWatch {
             return None;
         }
         let app = Element::application(app_pid(TEAMS_EXECUTABLE)?)?;
-        app.enable_web_accessibility();
-        Some(MuteWatch { app, button: None, last_search: None })
+        if !super::held() {
+            app.enable_web_accessibility();
+        }
+        Some(MuteWatch { app, button: None, last_search: None, last: None })
     }
 
     /// Some(true) = muted in the app, Some(false) = live, None = can't tell.
     pub fn poll(&mut self) -> Option<bool> {
         if let Some(b) = &self.button {
             match mute_state_from_labels(&texts(b)) {
-                Some(state) => return Some(state),
+                Some(state) => {
+                    self.last = Some(state);
+                    return Some(state);
+                }
                 None => self.button = None, // gone or relabelled: search again
             }
         }
-        if super::held() || self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        if super::held() {
+            return self.last; // a share starting: unchanged, not blind (a muted presenter stays muted)
+        }
+        if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
         }
         self.last_search = Some(Instant::now());
         self.button = self.app.children("AXWindows").into_iter().find_map(|w| find_mute_button(w, 0));
-        self.button.as_ref().and_then(|b| mute_state_from_labels(&texts(b)))
+        self.last = self.button.as_ref().and_then(|b| mute_state_from_labels(&texts(b)));
+        self.last
     }
 }
 
@@ -329,17 +354,20 @@ impl CallWindow {
             return None;
         }
         let app = Element::application(app_pid(TEAMS_EXECUTABLE)?)?;
-        app.enable_web_accessibility();
+        if !super::held() {
+            app.enable_web_accessibility();
+        }
         Some(CallWindow { app, window: None, looked_at: None })
     }
 
     /// The call window, if Teams has one open.
     pub fn window(&mut self) -> Option<&Element> {
         if super::held() {
+            self.window = None; // a handle from before the hold never starts another one when it ends
             return None;
         }
         let every = if self.window.is_some() { Duration::from_secs(10) } else { Duration::from_secs(3) };
-        let closed = self.window.as_ref().is_some_and(|w| w.string("AXRole").is_none());
+        let closed = self.window.as_ref().is_some_and(Element::gone);
         if closed {
             // It leaves the tree while you pick what to share: searching Teams' windows now makes the share fail.
             super::hold_off();
