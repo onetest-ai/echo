@@ -194,11 +194,19 @@ impl CallWindow {
 
     /// The call window, if Teams has one open.
     pub fn hwnd(&mut self) -> Option<HWND> {
+        if super::held() {
+            return None;
+        }
         let every = if self.hwnd.is_some() { Duration::from_secs(10) } else { Duration::from_secs(3) };
         let closed = self.hwnd.is_some_and(|h| !unsafe { IsWindow(Some(h)) }.as_bool());
         if closed || self.looked_at.is_none_or(|t| t.elapsed() >= every) {
-            self.hwnd = self.reader.meeting_window();
+            let had = self.hwnd.is_some() && !closed;
+            self.hwnd = if closed { None } else { self.reader.meeting_window() };
             self.looked_at = Some(Instant::now());
+            if (closed || had) && self.hwnd.is_none() {
+                // Lost, as while you pick what to share: searching Teams' windows now makes the share fail (#934).
+                super::hold_off();
+            }
         }
         self.hwnd
     }
@@ -366,7 +374,7 @@ impl MuteWatch {
                 None => self.button = None, // gone or relabelled: search again
             }
         }
-        if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        if super::held() || self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
         }
         self.last_search = Some(Instant::now());
@@ -461,6 +469,9 @@ impl UiRecorder {
                 log.cap();
             }
             return false;
+        }
+        if super::held() {
+            return true;
         }
         let t = self.t0.elapsed().as_secs_f64();
         let windows: Vec<Node> = self.window.tree().into_iter().collect();

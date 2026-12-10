@@ -114,12 +114,11 @@ impl Element {
         }
     }
 
-    /// Ask Chromium/WebKit-based apps to expose their web content to accessibility.
+    /// Ask a Chromium-based app (Teams' WebView) to expose its web content to accessibility: `AXManualAccessibility`
+    /// alone — `AXEnhancedUserInterface` (VoiceOver's) makes every read heavier for Teams (#903, #934).
     pub fn enable_web_accessibility(&self) {
-        for name in ["AXManualAccessibility", "AXEnhancedUserInterface"] {
-            let attr = cfstr(name);
-            unsafe { AXUIElementSetAttributeValue(self.0, Retained::as_ptr(&attr).cast(), kCFBooleanTrue) };
-        }
+        let attr = cfstr("AXManualAccessibility");
+        unsafe { AXUIElementSetAttributeValue(self.0, Retained::as_ptr(&attr).cast(), kCFBooleanTrue) };
     }
 }
 
@@ -299,7 +298,7 @@ impl MuteWatch {
                 None => self.button = None, // gone or relabelled: search again
             }
         }
-        if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+        if super::held() || self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
         }
         self.last_search = Some(Instant::now());
@@ -336,9 +335,20 @@ impl CallWindow {
 
     /// The call window, if Teams has one open.
     pub fn window(&mut self) -> Option<&Element> {
+        if super::held() {
+            return None;
+        }
         let every = if self.window.is_some() { Duration::from_secs(10) } else { Duration::from_secs(3) };
         let closed = self.window.as_ref().is_some_and(|w| w.string("AXRole").is_none());
-        if closed || self.looked_at.is_none_or(|t| t.elapsed() >= every) {
+        if closed {
+            // It leaves the tree while you pick what to share: searching Teams' windows now makes the share fail.
+            super::hold_off();
+            self.window = None;
+            self.looked_at = Some(Instant::now());
+            eprintln!("teams call window: gone, reads held off");
+            return None;
+        }
+        if self.looked_at.is_none_or(|t| t.elapsed() >= every) {
             let had = self.window.is_some();
             // A fresh handle, web accessibility asked for again: Chromium exposes a window opened
             // after the first request (the call window opens after the recording starts) only
@@ -351,6 +361,9 @@ impl CallWindow {
             let n = windows.len();
             self.window = windows.into_iter().find(|w| holds_mic_button(w, 0));
             self.looked_at = Some(Instant::now());
+            if had && self.window.is_none() {
+                super::hold_off(); // lost as when it closes (above)
+            }
             // Found: only when debugging (a recording looks every few seconds with a fresh handle); lost: always.
             let debug = std::env::var_os("ECHOCTL_DEBUG").is_some();
             if (had && self.window.is_none()) || (debug && had != self.window.is_some()) || (!had && self.window.is_none() && debug) {
@@ -577,6 +590,9 @@ impl UiRecorder {
             }
             return false;
         }
+        if super::held() {
+            return true;
+        }
         let t = self.t0.elapsed().as_secs_f64();
         // Between full reads only the tiles are read again (their classes carry the speaking ring): every element
         // read is answered by Teams itself, on its own CPU, during the call (#236).
@@ -608,6 +624,9 @@ impl UiRecorder {
         }
         let windows: Vec<&Element> = windows.iter().collect();
         let now: std::collections::BTreeSet<String> = lines.into_iter().collect();
+        if super::share_tray(now.iter()) {
+            super::hold_off(); // still open once it ends: the next full read holds off again
+        }
         let add: Vec<&String> = now.difference(&self.prev).collect();
         let del: Vec<&String> = self.prev.difference(&now).collect();
         if !add.is_empty() || !del.is_empty() {
