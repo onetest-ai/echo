@@ -194,11 +194,20 @@ impl CallWindow {
 
     /// The call window, if Teams has one open.
     pub fn hwnd(&mut self) -> Option<HWND> {
+        if super::held() {
+            self.hwnd = None; // a handle from before the hold never starts another one when it ends
+            return None;
+        }
         let every = if self.hwnd.is_some() { Duration::from_secs(10) } else { Duration::from_secs(3) };
         let closed = self.hwnd.is_some_and(|h| !unsafe { IsWindow(Some(h)) }.as_bool());
         if closed || self.looked_at.is_none_or(|t| t.elapsed() >= every) {
-            self.hwnd = self.reader.meeting_window();
+            let had = self.hwnd.is_some() && !closed;
+            self.hwnd = if closed { None } else { self.reader.meeting_window() };
             self.looked_at = Some(Instant::now());
+            if (closed || had) && self.hwnd.is_none() {
+                // Lost, as while you pick what to share: searching Teams' windows now makes the share fail (#934).
+                super::hold_off();
+            }
         }
         self.hwnd
     }
@@ -339,6 +348,8 @@ fn find_mute_button(n: Node, depth: usize) -> Option<Node> {
 pub struct MuteWatch {
     button: Option<IUIAutomationElement>,
     last_search: Option<Instant>,
+    /// The state last read: kept while reads are held off, the button gone with the call window (#934).
+    last: Option<bool>,
     /// Last: COM elements above must be released before it uninitialises COM.
     reader: Reader,
 }
@@ -355,23 +366,32 @@ impl MuteWatch {
         if reader.windows().is_empty() {
             return None;
         }
-        Some(MuteWatch { button: None, last_search: None, reader })
+        Some(MuteWatch { button: None, last_search: None, last: None, reader })
     }
 
     /// Some(true) = muted in the app, Some(false) = live, None = can't tell.
     pub fn poll(&mut self) -> Option<bool> {
         if let Some(b) = &self.button {
             match mute_state_from_labels(&live_texts(b)) {
-                Some(state) => return Some(state),
+                Some(state) => {
+                    self.last = Some(state);
+                    return Some(state);
+                }
                 None => self.button = None, // gone or relabelled: search again
             }
+        }
+        if super::held() {
+            // A share starting: still live if it was; a mute it can't see isn't trusted (the fail-open: losing the
+            // user's speech is worse than transcribing a muted moment).
+            return self.last.filter(|muted| !muted);
         }
         if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
         }
         self.last_search = Some(Instant::now());
         self.button = self.reader.trees().into_iter().find_map(|w| find_mute_button(w, 0)).map(|n| n.0);
-        self.button.as_ref().and_then(|b| mute_state_from_labels(&live_texts(b)))
+        self.last = self.button.as_ref().and_then(|b| mute_state_from_labels(&live_texts(b)));
+        self.last
     }
 }
 
@@ -461,6 +481,10 @@ impl UiRecorder {
                 log.cap();
             }
             return false;
+        }
+        if super::held() {
+            self.window.hwnd(); // drops its handle: one hold per pick, whichever reader saw the window go
+            return true;
         }
         let t = self.t0.elapsed().as_secs_f64();
         let windows: Vec<Node> = self.window.tree().into_iter().collect();

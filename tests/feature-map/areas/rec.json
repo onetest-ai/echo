@@ -190,6 +190,15 @@
    "axes": [
     "app.record"
    ]
+  },
+  {
+   "id": "F-REC-24",
+   "feature": "While Echo records a Teams call and reads its window, sharing a window or the screen in Teams starts: Echo stops reading Teams' windows for 30 s from the share tray opening (English Teams, macOS) or the call window leaving while you pick what to share; Follow Teams' mute stays live meanwhile if it was, and a mute it can't see isn't trusted",
+   "priority": "high",
+   "check": "person",
+   "axes": [
+    "app.record"
+   ]
   }
  ]
 }

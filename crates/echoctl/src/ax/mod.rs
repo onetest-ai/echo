@@ -28,6 +28,28 @@ const SHARE_BUTTON_ID: &str = "share-button";
 /// The share button's label while you present (English only).
 const STOP_SHARING: &str = "Stop sharing";
 
+/// How long Echo leaves Teams' windows alone once a share may be starting: Teams took 24 s to give up on one (#934).
+const SHARE_HOLD: std::time::Duration = std::time::Duration::from_secs(30);
+static HOLD_UNTIL: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// A share may be starting (its tray is open, or the call window just left the tree while you pick what to share):
+/// Echo's reads landing on Teams then make the share fail (#934), so Teams' windows aren't searched or read for a
+/// while — every reader in this process.
+pub fn hold_off() {
+    *HOLD_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + SHARE_HOLD);
+}
+
+/// Teams' windows are left alone right now (`hold_off`).
+pub fn held() -> bool {
+    HOLD_UNTIL.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| std::time::Instant::now() < t)
+}
+
+/// Teams' share tray shows in a full read's lines (macOS: its dialog, or the Share button's tooltip that comes first;
+/// English labels). Windows' lines never match: there the call window leaving the tree holds reads off alone.
+fn share_tray<'a>(mut lines: impl Iterator<Item = &'a String>) -> bool {
+    lines.any(|l| l.contains("|AXApplicationDialog|Share content|") || l.contains("|AXUserInterfaceTooltip|Share content"))
+}
+
 /// Screen sharing in the call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Sharing {
@@ -571,5 +593,26 @@ mod tests {
         assert_eq!(read(&[(POPOUT_ID, "Pop out")]), Sharing::Them(None)); // any language
         assert_eq!(read(&[("", "Content shared by Jane Doe "), (POPOUT_ID, "")]), Sharing::Them(Some("Jane Doe".into())));
         assert_eq!(read(&[(SHARE_BUTTON_ID, "Stop sharing (⌘+Shift+E)")]), Sharing::Me);
+    }
+
+    #[test]
+    fn the_share_tray_or_its_button_tooltip_holds_reads_off_and_a_call_window_alone_does_not() {
+        let lines = |ls: &[&str]| ls.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        // As a full read wrote them (macOS) when the Share button was hovered, then its tray opened.
+        assert!(share_tray(lines(&["9|AXGroup|AXUserInterfaceTooltip|Share content Share content ||"]).iter()));
+        assert!(share_tray(lines(&["9|AXGroup|AXApplicationDialog|Share content|Share content|"]).iter()));
+        // The call window as usual: the Share button, someone else's share, a profile card.
+        let usual = lines(&["15|AXButton||Share|Share|", "12|AXGroup|AXLandmarkMain|Shared content view|Shared content view|", "9|AXGroup|AXApplicationDialog|Profile Card|Profile Card|"]);
+        assert!(!share_tray(usual.iter()));
+        // Windows' lines (id in the third field) never match: there a lost call window holds reads off.
+        assert!(!share_tray(lines(&["9|Group|share-tray|Share content||"]).iter()));
+    }
+
+    #[test]
+    fn a_hold_off_leaves_teams_alone_for_a_while_then_ends() {
+        hold_off();
+        assert!(held());
+        *HOLD_UNTIL.lock().unwrap() = Some(std::time::Instant::now() - std::time::Duration::from_millis(1));
+        assert!(!held());
     }
 }

@@ -50,6 +50,8 @@ extern "C" {
     static kCFBooleanTrue: CFTypeRef;
 }
 const K_CF_NUMBER_DOUBLE: isize = 13;
+/// `kAXErrorInvalidUIElement`: the element is gone (its window closed).
+const K_AX_ERROR_INVALID_UI_ELEMENT: i32 = -25202;
 
 /// An owned AX element (released on drop).
 pub struct Element(AXUIElementRef);
@@ -87,6 +89,19 @@ impl Element {
         let mut out: CFTypeRef = std::ptr::null();
         let err = unsafe { AXUIElementCopyAttributeValue(self.0, Retained::as_ptr(&attr).cast(), &mut out) };
         (err == 0 && !out.is_null()).then_some(out)
+    }
+
+    /// The element no longer exists (its window closed) — not a busy app that didn't answer in time.
+    fn gone(&self) -> bool {
+        autoreleasepool(|_| {
+            let attr = cfstr("AXRole");
+            let mut out: CFTypeRef = std::ptr::null();
+            let err = unsafe { AXUIElementCopyAttributeValue(self.0, Retained::as_ptr(&attr).cast(), &mut out) };
+            if !out.is_null() {
+                unsafe { CFRelease(out) };
+            }
+            err == K_AX_ERROR_INVALID_UI_ELEMENT
+        })
     }
 
     /// In a pool of its own: the readers run on worker threads whose pool never drains, and both AX and the
@@ -279,6 +294,8 @@ pub struct MuteWatch {
     app: Element,
     button: Option<Element>,
     last_search: Option<Instant>,
+    /// The state last read: kept while reads are held off, the button gone with the call window (#934).
+    last: Option<bool>,
 }
 
 impl MuteWatch {
@@ -287,24 +304,35 @@ impl MuteWatch {
             return None;
         }
         let app = Element::application(app_pid(TEAMS_EXECUTABLE)?)?;
-        app.enable_web_accessibility();
-        Some(MuteWatch { app, button: None, last_search: None })
+        if !super::held() {
+            app.enable_web_accessibility();
+        }
+        Some(MuteWatch { app, button: None, last_search: None, last: None })
     }
 
     /// Some(true) = muted in the app, Some(false) = live, None = can't tell.
     pub fn poll(&mut self) -> Option<bool> {
         if let Some(b) = &self.button {
             match mute_state_from_labels(&texts(b)) {
-                Some(state) => return Some(state),
+                Some(state) => {
+                    self.last = Some(state);
+                    return Some(state);
+                }
                 None => self.button = None, // gone or relabelled: search again
             }
+        }
+        if super::held() {
+            // A share starting: still live if it was; a mute it can't see isn't trusted (the fail-open: losing the
+            // user's speech is worse than transcribing a muted moment).
+            return self.last.filter(|muted| !muted);
         }
         if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
         }
         self.last_search = Some(Instant::now());
         self.button = self.app.children("AXWindows").into_iter().find_map(|w| find_mute_button(w, 0));
-        self.button.as_ref().and_then(|b| mute_state_from_labels(&texts(b)))
+        self.last = self.button.as_ref().and_then(|b| mute_state_from_labels(&texts(b)));
+        self.last
     }
 }
 
@@ -330,15 +358,29 @@ impl CallWindow {
             return None;
         }
         let app = Element::application(app_pid(TEAMS_EXECUTABLE)?)?;
-        app.enable_web_accessibility();
+        if !super::held() {
+            app.enable_web_accessibility();
+        }
         Some(CallWindow { app, window: None, looked_at: None })
     }
 
     /// The call window, if Teams has one open.
     pub fn window(&mut self) -> Option<&Element> {
+        if super::held() {
+            self.window = None; // a handle from before the hold never starts another one when it ends
+            return None;
+        }
         let every = if self.window.is_some() { Duration::from_secs(10) } else { Duration::from_secs(3) };
-        let closed = self.window.as_ref().is_some_and(|w| w.string("AXRole").is_none());
-        if closed || self.looked_at.is_none_or(|t| t.elapsed() >= every) {
+        let closed = self.window.as_ref().is_some_and(Element::gone);
+        if closed {
+            // It leaves the tree while you pick what to share: searching Teams' windows now makes the share fail.
+            super::hold_off();
+            self.window = None;
+            self.looked_at = Some(Instant::now());
+            eprintln!("teams call window: gone, reads held off");
+            return None;
+        }
+        if self.looked_at.is_none_or(|t| t.elapsed() >= every) {
             let had = self.window.is_some();
             // A fresh handle, web accessibility asked for again: Chromium exposes a window opened
             // after the first request (the call window opens after the recording starts) only
@@ -351,6 +393,9 @@ impl CallWindow {
             let n = windows.len();
             self.window = windows.into_iter().find(|w| holds_mic_button(w, 0));
             self.looked_at = Some(Instant::now());
+            if had && self.window.is_none() {
+                super::hold_off(); // lost as when it closes (above)
+            }
             // Found: only when debugging (a recording looks every few seconds with a fresh handle); lost: always.
             let debug = std::env::var_os("ECHOCTL_DEBUG").is_some();
             if (had && self.window.is_none()) || (debug && had != self.window.is_some()) || (!had && self.window.is_none() && debug) {
@@ -577,6 +622,10 @@ impl UiRecorder {
             }
             return false;
         }
+        if super::held() {
+            self.window.window(); // drops its handle: one hold per pick, whichever reader saw the window go
+            return true;
+        }
         let t = self.t0.elapsed().as_secs_f64();
         // Between full reads only the tiles are read again (their classes carry the speaking ring): every element
         // read is answered by Teams itself, on its own CPU, during the call (#236).
@@ -608,6 +657,9 @@ impl UiRecorder {
         }
         let windows: Vec<&Element> = windows.iter().collect();
         let now: std::collections::BTreeSet<String> = lines.into_iter().collect();
+        if super::share_tray(now.iter()) {
+            super::hold_off(); // still open once it ends: the next full read holds off again
+        }
         let add: Vec<&String> = now.difference(&self.prev).collect();
         let del: Vec<&String> = self.prev.difference(&now).collect();
         if !add.is_empty() || !del.is_empty() {
