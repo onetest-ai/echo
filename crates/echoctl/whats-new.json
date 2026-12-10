@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.15",
+    "items": [
+      { "icon": "record", "title": "Share in Teams while Echo records", "text": "Sharing a window or your whole screen in Teams no longer fails while Echo records the call.", "open": "calls" }
+    ]
+  },
+  {
     "version": "0.10.14",
     "items": [
       { "icon": "layout", "title": "Wider side panel", "text": "Drag the right panel as wide as your screen allows, and it fits a smaller window by itself.", "open": "today" }
