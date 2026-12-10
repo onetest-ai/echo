@@ -381,7 +381,9 @@ impl MuteWatch {
             }
         }
         if super::held() {
-            return self.last; // a share starting: unchanged, not blind (a muted presenter stays muted)
+            // A share starting: still live if it was; a mute it can't see isn't trusted (the fail-open: losing the
+            // user's speech is worse than transcribing a muted moment).
+            return self.last.filter(|muted| !muted);
         }
         if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
@@ -481,6 +483,7 @@ impl UiRecorder {
             return false;
         }
         if super::held() {
+            self.window.hwnd(); // drops its handle: one hold per pick, whichever reader saw the window go
             return true;
         }
         let t = self.t0.elapsed().as_secs_f64();

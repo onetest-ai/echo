@@ -93,13 +93,15 @@ impl Element {
 
     /// The element no longer exists (its window closed) — not a busy app that didn't answer in time.
     fn gone(&self) -> bool {
-        let attr = cfstr("AXRole");
-        let mut out: CFTypeRef = std::ptr::null();
-        let err = unsafe { AXUIElementCopyAttributeValue(self.0, Retained::as_ptr(&attr).cast(), &mut out) };
-        if !out.is_null() {
-            unsafe { CFRelease(out) };
-        }
-        err == K_AX_ERROR_INVALID_UI_ELEMENT
+        autoreleasepool(|_| {
+            let attr = cfstr("AXRole");
+            let mut out: CFTypeRef = std::ptr::null();
+            let err = unsafe { AXUIElementCopyAttributeValue(self.0, Retained::as_ptr(&attr).cast(), &mut out) };
+            if !out.is_null() {
+                unsafe { CFRelease(out) };
+            }
+            err == K_AX_ERROR_INVALID_UI_ELEMENT
+        })
     }
 
     /// In a pool of its own: the readers run on worker threads whose pool never drains, and both AX and the
@@ -320,7 +322,9 @@ impl MuteWatch {
             }
         }
         if super::held() {
-            return self.last; // a share starting: unchanged, not blind (a muted presenter stays muted)
+            // A share starting: still live if it was; a mute it can't see isn't trusted (the fail-open: losing the
+            // user's speech is worse than transcribing a muted moment).
+            return self.last.filter(|muted| !muted);
         }
         if self.last_search.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
             return None;
@@ -619,6 +623,7 @@ impl UiRecorder {
             return false;
         }
         if super::held() {
+            self.window.window(); // drops its handle: one hold per pick, whichever reader saw the window go
             return true;
         }
         let t = self.t0.elapsed().as_secs_f64();

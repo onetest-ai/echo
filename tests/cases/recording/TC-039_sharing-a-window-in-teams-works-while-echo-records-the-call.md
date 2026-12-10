@@ -26,7 +26,7 @@ tags: [recording, teams, screen-share, live-check]
 | 1 | Start the meeting; Record this call | The pill shows a recording; within 10 s the call's `ui.jsonl` grows; muting in Teams shows `mic_muted` in `app.log`, unmuting `mic_unmuted` |
 | 2 | Share → Window → the editor; wait until it shows as shared; Stop sharing. Repeat 10 times, alternating the two windows | Each share starts: "You're sharing a window", never "Couldn't share your content"; `app.log` has "teams call window: gone, reads held off" at the picks |
 | 3 | Share → Screen; wait until shared; Stop sharing. Repeat 5 times | Each share starts |
-| 4 | Mute in Teams; Share → Window; wait 20 s; Stop sharing | The share starts; `app.log` has no `mic_unmuted` between the mute and the stop (the mute held through the hold) |
+| 4 | Mute in Teams; Share → Window; unmute at once and talk for 10 s; Stop sharing | The share starts; the words said while sharing are in the call's mic track (a mute Echo can't see during the hold is not trusted: `mic_unmuted` "mute state unknown" may show) |
 | 5 | Unmute, then mute and unmute in Teams once more, 40 s after the last share | `mic_unmuted` / `mic_muted` / `mic_unmuted` follow (the reads came back after the hold) |
 | 6 | Leave the meeting | The recording stops; `speaking.jsonl` and `ui.jsonl` have lines after the shares too |
 
