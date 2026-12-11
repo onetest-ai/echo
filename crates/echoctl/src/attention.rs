@@ -353,15 +353,21 @@ pub fn collect() -> Collected {
     // What plugins put here (`ctx.inbox.set`): their buttons call their own commands.
     #[cfg(feature = "js")]
     for (plugin, key, it) in crate::jshost::inbox_items() {
-        let acts = it["actions"].as_array().cloned().unwrap_or_default().iter().filter_map(|a| {
-            let (label, command) = (a["label"].as_str()?, a["command"].as_str()?);
-            Some(act(label, a["primary"].as_bool().unwrap_or(false), json!({"cmd": "plugin_call", "id": plugin, "command": command, "args": a["args"]})))
-        }).collect();
+        let acts = plugin_acts(&plugin, &it);
         out.push(item(format!("plugin:{plugin}:{key}"), "plugin", "echo", it["title"].as_str().unwrap_or(&key).chars().take(120).collect(),
             it["why"].as_str().unwrap_or("").chars().take(200).collect(), it["urgent"].as_bool().unwrap_or(false), acts, it["go"].as_str().map(str::to_owned)));
     }
     c.items = out;
     c
+}
+
+/// A plugin's Inbox item's buttons (`actions`), each calling the plugin's own command: here and on Today's Needs you now.
+#[cfg(feature = "js")]
+pub fn plugin_acts(plugin: &str, it: &Value) -> Vec<Value> {
+    it["actions"].as_array().into_iter().flatten().filter_map(|a| {
+        let (label, command) = (a["label"].as_str()?, a["command"].as_str()?);
+        Some(act(label, a["primary"].as_bool().unwrap_or(false), json!({"cmd": "plugin_call", "id": plugin, "command": command, "args": a["args"]})))
+    }).collect()
 }
 
 /// A plugin's waiting update as an Inbox item: opening it in Settings → Plugins; one that asks for more says so.

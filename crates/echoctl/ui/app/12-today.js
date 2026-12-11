@@ -712,7 +712,8 @@ const ND_MAIL = '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l
 function needsView(n, asks) {
   // An item Claude is working on (its Yolo running) stays out of the list until the run ends: handed over, or back.
   const busy = new Set((asks || []).filter((a) => a.state === 'working' && a.item).map((a) => a.item))
-  const items = ((n && n.items) || []).filter((x) => !busy.has(x.id))
+  // A plugin's item whose button runs (here or in Needs you, the same key) stays out until it is gone or back.
+  const items = ((n && n.items) || []).filter((x) => !busy.has(x.id) && !NY.busy.has(x.id))
   if (!items.length) return ''
   const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 60 ? `${Math.max(m, 1)} min` : `${Math.round(m / 60)} h` }
   const rows = items.map((x) => {
@@ -725,11 +726,13 @@ function needsView(n, asks) {
     // A list item named as it reads: where it came from and what it says ("Mail to you — Contract redlines…"), so two
     // mails are told apart; its buttons are found in it.
     return `<div class="nd-row" role="listitem" aria-label="${esc(x.where || '')} — ${esc(x.line || '')}"><span class="nd-dot ${x.kind === 'hot' ? 'hot' : ''}" aria-label="${x.kind === 'hot' ? 'Burning' : 'For you'}"></span>
-      <div class="nd-b"><div><b>${esc(x.where || '')}</b> <span class="set-sub">— ${esc(x.line || '')}</span></div><div class="mono set-sub">${esc(x.from || '')} · ${esc(ago(x.at))} ago${x.quote ? ` · “${esc(x.quote)}”` : ''}</div></div>
-      <div class="nd-a">${reply}${act(`data-needs-claude="${esc(x.id)}"`, 'Claude — work on this, or Yolo', CLAUDE_SPARK)}${act(`data-needs-ignore="${esc(x.id)}"`, 'Ignore — take it off Needs you now', ND_IGNORE)}</div></div>`
+      <div class="nd-b"><div><b>${esc(x.where || '')}</b> <span class="set-sub">— ${esc(x.line || '')}</span></div><div class="mono set-sub">${[x.from, x.at && `${ago(x.at)} ago`].filter(Boolean).map(esc).join(' · ')}${x.quote ? ` · “${esc(x.quote)}”` : ''}</div>${x.source === 'plugin' && ((x.actions || []).length || x.go) ? `<div class="nd-pa">${needsPluginBtns(x)}</div>` : ''}</div>
+      <div class="nd-a">${x.source === 'plugin' ? '' : `${reply}${act(`data-needs-claude="${esc(x.id)}"`, 'Claude — work on this, or Yolo', CLAUDE_SPARK)}${act(`data-needs-ignore="${esc(x.id)}"`, 'Ignore — take it off Needs you now', ND_IGNORE)}`}</div></div>`
   }).join('')
   return `<section class="td-card nd" aria-labelledby="nd-h"><div class="td-card-h"><b id="nd-h">Needs you now</b><span class="set-sub">the last 24 h · where you watch · goes away when you answer</span></div><div role="list" aria-labelledby="nd-h">${rows}</div></section>`
 }
+/** A plugin's item of Needs you now: its own buttons (`ctx.inbox.set`'s actions) on a line under its text, each running the plugin's command. */
+const needsPluginBtns = (x) => (x.actions || []).map((a, i) => `<button class="btn sm${a.primary ? ' primary' : ''}" data-needs-plugin="${esc(x.id)}" data-i="${i}">${esc(a.label || '')}</button>`).join('') + (x.go ? `<button class="btn sm ghost" data-needs-go="${esc(x.go)}">${(x.actions || []).length ? 'Open' : 'Open →'}</button>` : '')
 /** Ignore an item of Needs you now: an eye crossed out. */
 const ND_IGNORE = '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c5 0 9 4.5 10 7-0.4 1-1.2 2.3-2.4 3.5M6.6 6.6C4.5 8 3 10 2 12c1 2.5 5 7 10 7 1.9 0 3.6-.6 5-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
 /** My work's ✦ (Claude — work on it, or Yolo), on its cards and on Needs you now's items. */

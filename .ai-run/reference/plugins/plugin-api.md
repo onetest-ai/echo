@@ -160,7 +160,9 @@ file of a skill folder that has one asks again. Evidence: `plugins::scripts::des
 - `ctx.sessions.skills`, `ctx.sessions.read` and `ctx.view.hints` are each set as the whole set (`[]` removes it) and
   are not kept across loads: set them from `apply` on every load. Evidence: `grants::drop_plugin`
 - `ctx.inbox.set(key, {title, why, urgent, go, actions: [{label, command, args, primary}]})` (key ≤ 80 chars) asks the
-  user for a decision; `ctx.inbox.clear(key)` takes it away. Evidence: `attention::inbox_items`
+  user for a decision; `ctx.inbox.clear(key)` takes it away. It shows in Needs you and in Today's Needs you now (the
+  plugin's name, title, why, its buttons and Open for `go` under it; `urgent` with the burning); Echo adds `at`, when the key was first
+  set, kept while it is set again. Evidence: `attention::inbox_items`, `needs::with_plugins`
 - `ctx.markdown(md)` renders Markdown to safe HTML in the host half (raw HTML as text, each line kept, https and
   `echo://` links only, no images). A page of a vault: `ctx.markdown(md, {breaks, links, images})` (both halves; the
   window half's is `async`). The minutes' writer, raw HTML shown as text, no `[mm:ss]` marks, with `[[Page]]`,

@@ -456,6 +456,19 @@ CLICKS.push(
     if (!TPL.data) loadTemplates().then(render)
     return render()
   } },
+  // A plugin's button: its command runs (in the background); the item leaves until Today reads it again — gone once the plugin clears it.
+  { sel: '[data-needs-plugin]', area: 'today', when: (t) => t.dataset.needsPlugin, run: (t) => {
+    const id = t.dataset.needsPlugin, item = (((S.today && S.today.needs) || {}).items || []).find((x) => x.id === id)
+    const a = item && (item.actions || [])[+t.dataset.i]
+    if (!a || NY.busy.has(id)) return
+    send(a.ipc)
+    // Working (Needs you's own mark, the same key) until the item is gone or 15 s pass: no second click meanwhile.
+    NY.busy.set(id, Date.now())
+    const poll = (n) => setTimeout(async () => { await loadAttention(true); await loadToday(); render(); if (NY.busy.has(id) && n < 8) poll(n + 1) }, 2000)
+    poll(0)
+    return render()
+  } },
+  { sel: '[data-needs-go]', area: 'today', when: (t) => t.dataset.needsGo, run: (t) => go(t.dataset.needsGo) },
   // Ignore: off Needs you now at once, nothing else (no task, no comment, no Claude).
   { sel: '[data-needs-ignore]', area: 'today', when: (t) => t.dataset.needsIgnore, run: (t) => {
     const id = t.dataset.needsIgnore

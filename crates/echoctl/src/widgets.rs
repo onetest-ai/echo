@@ -211,7 +211,7 @@ fn data_as(id: &str, i: &Inputs, placed: bool, page: &crate::today_layout::Page,
         }
         "next" => next_meeting(&threads.map_or_else(crate::today::day, |t| day_in(crate::today::day(), t))),
         "work" => threads.map_or_else(|| crate::today::work(i.tasks), |t| work_in(crate::today::work(i.tasks), t)),
-        "needs" => crate::needs::view(),
+        "needs" => crate::needs::with_plugins(crate::needs::view()),
         "cards" => json!({ "cards": crate::today::cards() }),
         "card1" => json!({ "cards": crate::today::cards().into_iter().filter(|c| id.strip_prefix(CARD) == c["slug"].as_str()).collect::<Vec<_>>() }),
         "glance" => glance_for(&crate::today_layout::params_on(page, id)),

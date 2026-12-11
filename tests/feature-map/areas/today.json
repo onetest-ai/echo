@@ -34,6 +34,13 @@
    "axes": []
   },
   {
+   "id": "F-TODAY-34",
+   "feature": "Needs you now also lists what enabled plugins ask the user to decide (their Inbox items, `ctx.inbox.set`): the plugin's name, the item's title and why, how long ago it was first raised (kept while the plugin sets it again), urgent ones with the burning; under it its own buttons (none if it gave none) and Open for an item with a link (`go`), in place of Reply, ✦ and Ignore — a button runs the plugin's command and the item stays out of the list while it works (gone once the plugin clears it, back with its buttons after about 15 s if not; ⌘K offers it neither meanwhile), also from ⌘K; `echoctl widget show core:needs.now` gives them too",
+   "priority": "high",
+   "check": "agent",
+   "axes": []
+  },
+  {
    "id": "F-TODAY-05",
    "feature": "Cards sent to Today by routines or plugins show until Got it",
    "priority": "low",
