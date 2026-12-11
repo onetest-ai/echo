@@ -175,6 +175,11 @@ pub(super) fn judge(rec: &mut Option<CallSeen>, candidate: &mut Option<Candidate
     }
 }
 
+/// Whether the call window names `meeting` (an arm's or a meeting set to record): what ends a recording on its own for it.
+pub(super) fn names_meeting(meeting: &MeetingContext, seen: &CallSeen) -> bool {
+    same_name(meeting, seen) == Some(true)
+}
+
 /// The same call as one kept: its start read again (within `OTHER_CALL_BEGAN_S`), or, with no start to tell, its name.
 pub(super) fn same_call(kept: &CallSeen, seen: &CallSeen) -> bool {
     match (kept.began, seen.began) {

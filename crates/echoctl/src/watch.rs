@@ -479,14 +479,16 @@ pub fn run_loop(mut app: TargetApp, stop: Arc<AtomicBool>, on_state: impl Fn(UiS
                 let fresh_rejoin = rejoined_at.is_some_and(|t| t.elapsed() < REJOIN_NAME_WINDOW);
                 let started = rec.as_ref().map(|r| r.started_at.with_timezone(&Utc));
                 if let Judged::Other(seen) = judge(&mut rec_call, &mut candidate, seen, fresh_rejoin, started, Instant::now()) {
+                    // A meeting's: only when the window names it (a call begun meanwhile isn't that meeting's for that alone).
                     let its_arm = armed.as_ref().is_some_and(|a| {
-                        (now - a.armed_at).to_std().unwrap_or_default() <= ARM_EXPIRES && a.meeting.as_ref().is_none_or(|m| m.is_in(app) && meetings_call(m, &seen) == Some(true))
+                        (now - a.armed_at).to_std().unwrap_or_default() <= ARM_EXPIRES && a.meeting.as_ref().is_none_or(|m| m.is_in(app) && names_meeting(m, &seen))
                     });
-                    let its_meeting = crate::schedule::due(now).is_some_and(|m| meetings_call(&m, &seen) == Some(true));
-                    if fresh_rejoin || its_arm || its_meeting {
-                        split = Some(false);
-                    } else if kept.iter().any(|k| same_call(k, &seen)) {
+                    let its_meeting = crate::schedule::due(now).is_some_and(|m| names_meeting(&m, &seen));
+                    // Back on a call the recording already went on through: its own, whatever else holds.
+                    if kept.iter().any(|k| same_call(k, &seen)) {
                         rec_call = Some(seen);
+                    } else if fresh_rejoin || its_arm || its_meeting {
+                        split = Some(false);
                     } else {
                         let was = rec.as_ref().and_then(|r| r.title.clone()).unwrap_or_else(|| "this call".into());
                         let ask = crate::config::Config::load().map(|c| c.ask_unscheduled()).unwrap_or(true);
@@ -529,8 +531,9 @@ pub fn run_loop(mut app: TargetApp, stop: Arc<AtomicBool>, on_state: impl Fn(UiS
             call_ended_at = None;
             held_arm = None;
             stopped_in_call = false;
-            // Record the new call: armed for the call going on (it starts at once).
-            if by_user && armed.is_none() && arm(None, None, None, None).is_ok() {
+            // Record the new call: armed for the call going on (it starts at once), in place of an arm waiting for
+            // something else (a meeting set to record is armed again by its schedule).
+            if by_user && arm(None, None, None, None).is_ok() {
                 armed = read_json("armed.json");
             }
             // A meeting set to record when it starts: armed now (it couldn't be while the last call recorded).
@@ -1300,7 +1303,7 @@ pub fn memo_start(languages: Option<Vec<String>>, ai_profile: Option<String>) ->
 /// Record the new call (`app::ask_split`'s answer for the recording in `dir`): the watcher ends that recording and
 /// records the call going on.
 pub fn split(dir: &str) {
-    let _ = fs::write(file("split.request"), dir);
+    let _ = paths::write_atomic(&file("split.request"), dir.as_bytes());
 }
 
 /// `echoctl stop`: end the current recording, or cancel the pending arm when nothing records.
