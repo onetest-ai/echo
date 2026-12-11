@@ -26,7 +26,7 @@ auto: [tests/auto/specs/S-06.spec.mjs]
 | Task | T002 Answer the security questionnaire |
 | Owner | Dana Lee |
 | Handed over by | Sam Rivera |
-| Due | 2026-12-18 |
+| Due | the 18th of the month after next (a date more than a week ahead) |
 
 ## Steps
 
@@ -36,7 +36,7 @@ auto: [tests/auto/specs/S-06.spec.mjs]
 | 2 | Click the Owner value | The box takes the focus and Echo's menu opens under it (`.sg-menu`, no system list): "Me" (you), "Dana Lee", "Omar Haddad" — each a face and the name — then a line and "Nobody named" |
 | 3 | Type `dan` key by key, press ↓ then Enter. Wait up to 3 s after an action for the window to redraw before reading. | While typed the menu shows only "Dana Lee" and "Nobody named"; then Owner reads "DL Dana Lee"; the avatar on the card reads "DL"; History has one new "you set internal owner" |
 | 4 | Click "Set" next to Handed over by, type `Sam Rivera`, press Enter | The menu narrows to "Nobody named" as it is typed; Handed over by reads "Sam Rivera" with a face "SR" (a name not suggested is taken too) |
-| 5 | Click "Set" next to Due; in Echo's calendar under it (`.dp-menu`: Today, Tomorrow, the Friday, Next Monday, In a week with their dates; the month; no "No date" — it has none) click › until December 2026, then 18 | Due reads "Fri, Dec 18" at once; the card shows a due chip "Dec 18". (Typed into the box, a date is saved on Enter or when left — TC-030) |
+| 5 | Click "Set" next to Due; in Echo's calendar under it (`.dp-menu`: Today, Tomorrow, the Friday, Next Monday, In a week with their dates; the month; no "No date" — it has none) click › to the month after next, then 18 | Due reads that date with its weekday at once (as "Fri, Dec 18"); the card shows a due chip without the weekday (as "Dec 18"): a date more than a week ahead. (Typed into the box, a date is saved on Enter or when left — TC-030) |
 | 6 | Read History | Three entries "you set internal owner", "you set delegated by", "you set due", each with "undo" |
 
 ## Expected Final State

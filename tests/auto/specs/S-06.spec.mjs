@@ -170,7 +170,7 @@ scenario(test, 'S-06', 'Shape the work', () => {
     const due = await work.editField(w.due)
     await due.fill(dueOn)
     await expect(work.value(w.due)).toHaveText(await work.day(dueOn))
-    await expect(work.card(p.item).getByTitle(w.dueTitle, { exact: true })).toHaveText(await page.evaluate((d) => new Date(d + 'T12:00').toLocaleDateString([], { day: 'numeric', month: 'short' }), dueOn))
+    await expect(work.card(p.item).getByTitle(w.dueTitle, { exact: true })).toHaveText(await work.shortDay(dueOn))
     // 6: History, newest first, each with undo.
     const fields = [w.fields.due, w.fields.delegated_by, w.fields.internal_owner]
     for (const [k, field] of fields.entries()) {
