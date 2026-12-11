@@ -38,7 +38,10 @@ tags: [today, needs-you-now, plugins, inbox]
 | 4 | Read "Standup Notes — Review today's standup list" | It is last in the list, under it "3 items are new since yesterday". It has no time, because the set wrote it with none. It has no buttons at all |
 | 5 | Press ⌘K, type "Put in Acme" | One entry under Needs you now: "Put in Acme rollout: Standup Notes — Place 5 h of work from ~/Development/scratch/app". No "Claude:", "I'll do it:", "Ignore:" or "Won't do:" entry names this item. Press Escape |
 | 6 | Click "Put in Acme rollout" | The item leaves the list at once and stays out while its command runs. About 15 s later it is back with its buttons, because the plugin didn't clear it (the set's standup-notes has no host half, so its command doesn't run) |
-| 7 | Run `python3 -c "import json,os; f=os.environ['ECHOCTL_HOME']+'/.echo/plugins/standup-notes/inbox.json'; v=json.load(open(f)); v.pop('place'); json.dump(v,open(f,'w'))"`, then reload `{{base_url}}/#today` | "Place 5 h of work…" is gone from Needs you now. "Review today's standup list" is still there |
+| 7 | While the item is out (within 10 s of step 6), press ⌘K and type "Put in Acme" | No entry for the item: ⌘K doesn't offer a button whose command is still running. Press Escape |
+| 8 | Run `python3 -c "import json,os; f=os.environ['ECHOCTL_HOME']+'/.echo/plugins/standup-notes/inbox.json'; v=json.load(open(f)); v.pop('place'); json.dump(v,open(f,'w'))"`, then reload `{{base_url}}/#today` | "Place 5 h of work…" is gone from Needs you now. "Review today's standup list" is still there |
+
+| 9 | Run `python3 -c "import json,os; f=os.environ['ECHOCTL_HOME']+'/.echo/plugins/standup-notes/inbox.json'; v=json.load(open(f)); v['link']={'title':'Read the standup digest','go':'settings/plugins/standup-notes'}; json.dump(v,open(f,'w'))"`, reload `{{base_url}}/#today`, click "Open →" on "Standup Notes — Read the standup digest" | The item has one button, "Open →". The click opens Settings → Plugins (the item's own `go`, as Needs you opens it) |
 
 ## Expected Final State
 Needs you now holds the set's own items and "Review today's standup list". The standup-notes item "place" is gone.

@@ -732,7 +732,7 @@ function needsView(n, asks) {
   return `<section class="td-card nd" aria-labelledby="nd-h"><div class="td-card-h"><b id="nd-h">Needs you now</b><span class="set-sub">the last 24 h · where you watch · goes away when you answer</span></div><div role="list" aria-labelledby="nd-h">${rows}</div></section>`
 }
 /** A plugin's item of Needs you now: its own buttons (`ctx.inbox.set`'s actions) on a line under its text, each running the plugin's command. */
-const needsPluginBtns = (x) => (x.actions || []).map((a, i) => `<button class="btn sm${a.primary ? ' primary' : ''}" data-needs-plugin="${esc(x.id)}" data-i="${i}">${esc(a.label || '')}</button>`).join('') + (x.go ? `<button class="btn sm ghost" data-needs-go="${esc(x.go)}">Open →</button>` : '')
+const needsPluginBtns = (x) => (x.actions || []).map((a, i) => `<button class="btn sm${a.primary ? ' primary' : ''}" data-needs-plugin="${esc(x.id)}" data-i="${i}">${esc(a.label || '')}</button>`).join('') + (x.go ? `<button class="btn sm ghost" data-needs-go="${esc(x.go)}">${(x.actions || []).length ? 'Open' : 'Open →'}</button>` : '')
 /** Ignore an item of Needs you now: an eye crossed out. */
 const ND_IGNORE = '<path d="M3 3l18 18"/><path d="M10.6 5.1A10.7 10.7 0 0 1 12 5c5 0 9 4.5 10 7-0.4 1-1.2 2.3-2.4 3.5M6.6 6.6C4.5 8 3 10 2 12c1 2.5 5 7 10 7 1.9 0 3.6-.6 5-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'
 /** My work's ✦ (Claude — work on it, or Yolo), on its cards and on Needs you now's items. */

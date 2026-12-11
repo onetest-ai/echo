@@ -64,7 +64,9 @@ function paletteItems(target) {
     for (const x of (d.needs && d.needs.items) || []) {
       const name = `${x.from || ''} — ${x.line || ''}`
       if (x.source === 'plugin') {
-        (x.actions || []).forEach((a, i) => add('Needs you now', `${a.label}: ${x.where || ''} — ${x.line || ''}`, () => press({ needsPlugin: x.id, i }), { keywords: 'plugin' }))
+        if (NY.busy.has(x.id)) continue
+        if (x.go) add('Needs you now', `Open: ${x.where || ''} — ${x.line || ''}`, () => go(x.go), { keywords: 'plugin' })
+        ;(x.actions || []).forEach((a, i) => add('Needs you now', `${a.label}: ${x.where || ''} — ${x.line || ''}`, () => press({ needsPlugin: x.id, i }), { keywords: 'plugin' }))
         continue
       }
       if (x.source === 'mail') add('Needs you now', `Read and reply: ${name}`, () => press({ needsRead: x.id }), { keywords: 'mail answer' })

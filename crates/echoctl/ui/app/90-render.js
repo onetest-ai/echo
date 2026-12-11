@@ -460,7 +460,7 @@ CLICKS.push(
   { sel: '[data-needs-plugin]', area: 'today', when: (t) => t.dataset.needsPlugin, run: (t) => {
     const id = t.dataset.needsPlugin, item = (((S.today && S.today.needs) || {}).items || []).find((x) => x.id === id)
     const a = item && (item.actions || [])[+t.dataset.i]
-    if (!a) return
+    if (!a || NY.busy.has(id)) return
     send(a.ipc)
     // Working (Needs you's own mark, the same key) until the item is gone or 15 s pass: no second click meanwhile.
     NY.busy.set(id, Date.now())
