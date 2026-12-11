@@ -132,7 +132,8 @@ pub(super) struct Candidate {
 #[derive(Debug, PartialEq)]
 pub(super) enum Judged {
     Same,
-    Other,
+    /// Another call, as it was read.
+    Other(CallSeen),
 }
 
 /// One look at the call window against the recording's call (`rec`, filled as it is first read). `started`: when the
@@ -164,13 +165,26 @@ pub(super) fn judge(rec: &mut Option<CallSeen>, candidate: &mut Option<Candidate
     match candidate {
         Some(c) if same_reading(&c.seen) && now.duration_since(c.at) >= CONFIRM_AFTER => {
             *candidate = None;
-            Judged::Other
+            Judged::Other(seen)
         }
         Some(c) if same_reading(&c.seen) => Judged::Same, // not long enough yet
         _ => {
             *candidate = Some(Candidate { seen, at: now });
             Judged::Same
         }
+    }
+}
+
+/// Whether the call window names `meeting` (an arm's or a meeting set to record): what ends a recording on its own for it.
+pub(super) fn names_meeting(meeting: &MeetingContext, seen: &CallSeen) -> bool {
+    same_name(meeting, seen) == Some(true)
+}
+
+/// The same call as one kept: its start read again (within `OTHER_CALL_BEGAN_S`), or, with no start to tell, its name.
+pub(super) fn same_call(kept: &CallSeen, seen: &CallSeen) -> bool {
+    match (kept.began, seen.began) {
+        (Some(_), Some(_)) => !another_call(kept, seen, false),
+        _ => kept.name.is_some() && kept.name == seen.name,
     }
 }
 
