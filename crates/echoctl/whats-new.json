@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.17",
+    "items": [
+      { "icon": "record", "title": "A second call keeps your recording", "text": "When another call starts while Echo records, the recording goes on and Echo asks whether to record the new call instead.", "open": "calls" }
+    ]
+  },
+  {
     "version": "0.10.16",
     "items": [
       { "icon": "plugin", "title": "Plugins ask you in Needs you now", "text": "What a plugin needs you to decide shows in Today's Needs you now beside your messages, with the plugin's own buttons.", "open": "today" }
