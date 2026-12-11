@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.16",
+    "items": [
+      { "icon": "plugin", "title": "Plugins ask you in Needs you now", "text": "What a plugin needs you to decide shows in Today's Needs you now beside your messages, with the plugin's own buttons.", "open": "today" }
+    ]
+  },
+  {
     "version": "0.10.15",
     "items": [
       { "icon": "record", "title": "Share in Teams while Echo records", "text": "Sharing a window or your whole screen in Teams no longer fails while Echo records the call.", "open": "calls" }
