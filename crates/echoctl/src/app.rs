@@ -833,20 +833,22 @@ pub fn offer_call(app: TargetApp) {
     });
 }
 
-/// Teams shows another call while one records and nothing asked to record it (the user may still be on this one):
-/// keep recording — also on Cancel, close, or no answer — or end this recording and record the new call.
-pub fn ask_split(was: String, now: Option<String>) {
+/// Teams shows another call while the recording in `dir` goes on and nothing asked to record it (the user may still be
+/// on this one): keep recording — also on Cancel, close, or no answer — or end it and record the new call. A yes/no
+/// question, Keep first: Windows' popup asks it as Yes (record the new call) or No. False when another dialog is open.
+pub fn ask_split(was: String, now: Option<String>, dir: String) -> bool {
     if ASKING.swap(true, Ordering::SeqCst) {
-        return;
+        return false;
     }
     std::thread::spawn(move || {
         let new = now.map(|n| format!("“{n}”")).unwrap_or_else(|| "another call".into());
-        let msg = format!("Teams shows {new} now.\n\nKeep recording “{was}”, or end it and record the new call?");
-        if ask(&msg, &["Record the new call", "Keep recording"], "Keep recording").as_deref() == Some("Record the new call") {
-            watch::split();
+        let msg = format!("Teams shows {new} now.\n\nEnd the recording of “{was}” and record the new call? Otherwise Echo keeps recording “{was}”.");
+        if ask(&msg, &["Keep recording", "Record the new call"], "Keep recording").as_deref() == Some("Record the new call") {
+            watch::split(&dir);
         }
         ASKING.store(false, Ordering::SeqCst);
     });
+    true
 }
 
 // ── autostart ──────────────────────────────────────────────────────────────────────────────
@@ -1557,6 +1559,8 @@ mod tests {
         const FLAGS: u32 = 4 + 32 + 4096;
         // "Cancel" is the default of the leave dialog: Yes must still mean "Go on".
         assert_eq!(super::yes_no(&["Cancel", "Go on"], "Cancel"), ("Go on", FLAGS + 256));
+        // Another call while one records (`ask_split`): Yes records the new call, No (focused) keeps recording.
+        assert_eq!(super::yes_no(&["Keep recording", "Record the new call"], "Keep recording"), ("Record the new call", FLAGS + 256));
         assert_eq!(super::yes_no(&["Later", "Update"], "Update"), ("Update", FLAGS));
         // A meeting with a join link: Yes records, it doesn't join.
         assert_eq!(super::yes_no(&["Not now", "Record", "Join & record"], "Record"), ("Record", FLAGS));

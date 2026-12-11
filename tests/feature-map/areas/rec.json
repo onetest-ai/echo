@@ -76,7 +76,7 @@
   },
   {
    "id": "F-REC-25",
-   "feature": "While a Teams call records, another call showing in Teams' call window with the mic held throughout (a second call started meanwhile) never ends the recording on its own: the recording goes on (the new call taken as its call, asked about once) and, in ask mode, Echo asks — Keep recording (also Cancel, closing or no answer in 120 s) or Record the new call (this recording ends and the call going on is recorded); in manual mode it goes on without asking; an arm or a meeting set to record now splits it as before",
+   "feature": "While a Teams call records, another call showing in Teams' call window with the mic held throughout (a second call started meanwhile) never ends the recording on its own: the recording goes on, through every call it was kept through (a switch back among them asks nothing), and, in ask mode, Echo asks — Keep recording (also Cancel, closing or no answer in 120 s; Windows: No) or Record the new call (Windows: Yes; only the recording it asked about ends, and the call going on is recorded); in manual mode it goes on and says so in a notification; a live arm or a meeting set to record now splits it only when the call shown is theirs",
    "priority": "critical",
    "check": "agent",
    "axes": []

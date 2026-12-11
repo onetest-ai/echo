@@ -175,6 +175,14 @@ pub(super) fn judge(rec: &mut Option<CallSeen>, candidate: &mut Option<Candidate
     }
 }
 
+/// The same call as one kept: its start read again (within `OTHER_CALL_BEGAN_S`), or, with no start to tell, its name.
+pub(super) fn same_call(kept: &CallSeen, seen: &CallSeen) -> bool {
+    match (kept.began, seen.began) {
+        (Some(_), Some(_)) => !another_call(kept, seen, false),
+        _ => kept.name.is_some() && kept.name == seen.name,
+    }
+}
+
 /// `echoctl call-seen` (dev): what `call_seen` reads now.
 pub fn call_seen_json() -> Value {
     let s = call_seen();
