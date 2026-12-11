@@ -132,7 +132,8 @@ pub(super) struct Candidate {
 #[derive(Debug, PartialEq)]
 pub(super) enum Judged {
     Same,
-    Other,
+    /// Another call, as it was read.
+    Other(CallSeen),
 }
 
 /// One look at the call window against the recording's call (`rec`, filled as it is first read). `started`: when the
@@ -164,7 +165,7 @@ pub(super) fn judge(rec: &mut Option<CallSeen>, candidate: &mut Option<Candidate
     match candidate {
         Some(c) if same_reading(&c.seen) && now.duration_since(c.at) >= CONFIRM_AFTER => {
             *candidate = None;
-            Judged::Other
+            Judged::Other(seen)
         }
         Some(c) if same_reading(&c.seen) => Judged::Same, // not long enough yet
         _ => {

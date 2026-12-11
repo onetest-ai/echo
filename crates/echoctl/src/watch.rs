@@ -267,7 +267,7 @@ pub fn run_loop(mut app: TargetApp, stop: Arc<AtomicBool>, on_state: impl Fn(UiS
         let _ = fs::rename(file("events.jsonl"), file("events.1.jsonl"));
     }
     // Requests left by a previous run (a timed-out quit, say) must not act on this one.
-    for f in ["stop.request", "quit.request", "doctor.request", "open.request", "ai-profile.request", "memo.request", "plugins.request", "quit.asking", "quit.cancelled"] {
+    for f in ["stop.request", "quit.request", "doctor.request", "open.request", "ai-profile.request", "memo.request", "plugins.request", "split.request", "quit.asking", "quit.cancelled"] {
         let _ = fs::remove_file(file(f));
     }
     let detects_calls = audio::app_in_call(app).is_some();
@@ -464,50 +464,73 @@ pub fn run_loop(mut app: TargetApp, stop: Arc<AtomicBool>, on_state: impl Fn(UiS
         // another time, steadily; or its window names another call right after the mic came back) — the recording
         // ends here, and this call is a new one: recorded when an arm (or a scheduled meeting) waits for it, else
         // offered as any call that starts. Looked at off this thread (`CallLook`): a busy Teams never stalls the loop.
+        // Split on its own when the user left the call (the mic dropped and came back just before) or asked to record the
+        // new one (an arm, a meeting set to record now; or Record the new call, below). Else the user may not have left
+        // it (a second call started meanwhile): the recording goes on, its call now the one in the window, and in ask
+        // mode they are asked (`app::ask_split`).
+        let mut split = None; // Some(by the user's answer)
         if rec.as_ref().is_some_and(|r| !r.memo) && in_call && app == TargetApp::Teams {
             if last_call_look.elapsed() >= CALL_LOOK_EVERY {
                 last_call_look = Instant::now();
-                if crate::config::reads_call_window() { looker.start() }
+                if call_window_readable() { looker.start() }
             }
             if let Some(seen) = looker.take() {
                 let fresh_rejoin = rejoined_at.is_some_and(|t| t.elapsed() < REJOIN_NAME_WINDOW);
                 let started = rec.as_ref().map(|r| r.started_at.with_timezone(&Utc));
-                match judge(&mut rec_call, &mut candidate, seen, fresh_rejoin, started, Instant::now()) {
-                    Judged::Same => {}
-                    Judged::Other => {
-                        emit("next_call", json!({ "app": app, "was": rec_call.as_ref().and_then(|c| c.name.clone()) }));
-                        // The last call is over as far as anything that reads the events can tell (`find_call_chat`).
-                        emit("call_ended", json!({ "app": app, "recording": true, "next_call": true }));
-                        stop_mute_sync(&mut mute_alive);
-                        stop_flag(&mut ui_alive);
-                        stop_flag(&mut frames_alive);
-                        stop_flag(&mut chat_alive);
-                        finish(rec.take().unwrap(), "next_call");
-                        rec_call = None;
-                        candidate = None;
-                        rejoined_at = None;
-                        call_ended_at = None;
-                        held_arm = None;
-                        stopped_in_call = false;
-                        // A meeting set to record when it starts: armed now (it couldn't be while the last call recorded).
-                        if armed.is_none() {
-                            if let Some(m) = crate::schedule::due(now) {
-                                let subject = m.subject.clone();
-                                if arm(subject.clone(), Some(m), None, None).is_ok() {
-                                    emit("scheduled_armed", json!({ "subject": subject }));
-                                    armed = read_json("armed.json");
-                                }
-                            }
-                        }
-                        // Else asked as any call — unless the agenda offers its meeting (it does now that nothing records).
-                        let offered_by_agenda = crate::calendar::offered_now(&agenda, app, now, OFFER_BEFORE, OFFER_UNTIL_AFTER_START);
-                        let ask = armed.is_none() && !offered_by_agenda && crate::config::Config::load().map(|c| c.ask_unscheduled()).unwrap_or(true);
-                        emit("call_started", json!({ "app": app, "armed": armed.is_some(), "ask": ask }));
+                if let Judged::Other(seen) = judge(&mut rec_call, &mut candidate, seen, fresh_rejoin, started, Instant::now()) {
+                    if fresh_rejoin || armed.is_some() || crate::schedule::due(now).is_some() {
+                        split = Some(false);
+                    } else {
+                        let was = rec.as_ref().and_then(|r| r.title.clone()).unwrap_or_else(|| "this call".into());
+                        let ask = crate::config::Config::load().map(|c| c.ask_unscheduled()).unwrap_or(true);
+                        emit("other_call_kept", json!({ "app": app, "was": rec_call.as_ref().and_then(|c| c.name.clone()), "now": seen.name, "ask": ask }));
                         if ask {
-                            crate::app::offer_call(app);
+                            crate::app::ask_split(was, seen.name.clone());
                         }
+                        rec_call = Some(seen);
                     }
                 }
+            }
+        }
+        // Record the new call (the dialog's answer): taken whenever it comes; with nothing recording, dropped.
+        if fs::remove_file(file("split.request")).is_ok() && rec.as_ref().is_some_and(|r| !r.memo) {
+            split = Some(true);
+        }
+        if let Some(by_user) = split {
+            emit("next_call", json!({ "app": app, "was": rec_call.as_ref().and_then(|c| c.name.clone()), "by_user": by_user }));
+            // The last call is over as far as anything that reads the events can tell (`find_call_chat`).
+            emit("call_ended", json!({ "app": app, "recording": true, "next_call": true }));
+            stop_mute_sync(&mut mute_alive);
+            stop_flag(&mut ui_alive);
+            stop_flag(&mut frames_alive);
+            stop_flag(&mut chat_alive);
+            finish(rec.take().unwrap(), "next_call");
+            rec_call = None;
+            candidate = None;
+            rejoined_at = None;
+            call_ended_at = None;
+            held_arm = None;
+            stopped_in_call = false;
+            // Record the new call: armed for the call going on (it starts at once).
+            if by_user && armed.is_none() && arm(None, None, None, None).is_ok() {
+                armed = read_json("armed.json");
+            }
+            // A meeting set to record when it starts: armed now (it couldn't be while the last call recorded).
+            if armed.is_none() {
+                if let Some(m) = crate::schedule::due(now) {
+                    let subject = m.subject.clone();
+                    if arm(subject.clone(), Some(m), None, None).is_ok() {
+                        emit("scheduled_armed", json!({ "subject": subject }));
+                        armed = read_json("armed.json");
+                    }
+                }
+            }
+            // Else asked as any call — unless the agenda offers its meeting (it does now that nothing records).
+            let offered_by_agenda = crate::calendar::offered_now(&agenda, app, now, OFFER_BEFORE, OFFER_UNTIL_AFTER_START);
+            let ask = armed.is_none() && !offered_by_agenda && crate::config::Config::load().map(|c| c.ask_unscheduled()).unwrap_or(true);
+            emit("call_started", json!({ "app": app, "armed": armed.is_some(), "ask": ask }));
+            if ask {
+                crate::app::offer_call(app);
             }
         }
 
@@ -1254,6 +1277,11 @@ pub fn memo_start(languages: Option<Vec<String>>, ai_profile: Option<String>) ->
     Ok(())
 }
 
+/// Record the new call (`app::ask_split`'s answer): the watcher ends this recording and records the call going on.
+pub fn split() {
+    let _ = fs::write(file("split.request"), b"");
+}
+
 /// `echoctl stop`: end the current recording, or cancel the pending arm when nothing records.
 /// A recording's Stop leaves an arm made during it (the next meeting's) as it is.
 pub fn stop() -> Result<()> {
@@ -1454,7 +1482,7 @@ mod tests {
         assert_eq!(judge(&mut rec, &mut cand, seen(at(0)), false, at(5), after(0)), Judged::Same);
         assert_eq!(judge(&mut rec, &mut cand, seen(at(2400)), false, at(5), after(5)), Judged::Same, "one reading never splits");
         assert_eq!(judge(&mut rec, &mut cand, seen(at(2401)), false, at(5), after(10)), Judged::Same, "too soon");
-        assert_eq!(judge(&mut rec, &mut cand, seen(at(2400)), false, at(5), after(15)), Judged::Other);
+        assert_eq!(judge(&mut rec, &mut cand, seen(at(2400)), false, at(5), after(15)), Judged::Other(seen(at(2400))));
 
         // A clock-like text read instead of the timer (a chat time: the same "elapsed", so its start drifts with now).
         let (mut rec, mut cand) = (None, None);
@@ -1476,8 +1504,27 @@ mod tests {
         let (mut rec, mut cand) = (None, None);
         judge(&mut rec, &mut cand, CallSeen::default(), false, at(5), after(0));
         judge(&mut rec, &mut cand, seen(at(900)), false, at(5), after(5));
-        assert_eq!(judge(&mut rec, &mut cand, seen(at(900)), false, at(5), after(15)), Judged::Other);
+        assert_eq!(judge(&mut rec, &mut cand, seen(at(900)), false, at(5), after(15)), Judged::Other(seen(at(900))));
         assert_eq!(rec.unwrap().began, None);
+    }
+
+    #[test]
+    fn another_call_kept_in_the_recording_is_its_call_from_then_on_so_it_is_asked_about_once() {
+        let base = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+        let at = |s: i64| Some(base + chrono::Duration::seconds(s));
+        let seen = |b: Option<DateTime<Utc>>, n: &str| CallSeen { began: b, name: Some(n.into()), channel: false };
+        let t0 = Instant::now();
+        let after = |s: u64| t0 + Duration::from_secs(s);
+        let (mut rec, mut cand) = (None, None);
+        judge(&mut rec, &mut cand, seen(at(0), "Acme sync"), false, at(5), after(0));
+        judge(&mut rec, &mut cand, seen(at(1200), "Globex call"), false, at(5), after(5));
+        let Judged::Other(other) = judge(&mut rec, &mut cand, seen(at(1200), "Globex call"), false, at(5), after(15)) else { panic!("another call, confirmed") };
+        assert_eq!(other.name.as_deref(), Some("Globex call"), "what was read comes back, to ask about it");
+        // Kept (Keep recording, or no answer): the watcher takes it as the recording's call.
+        rec = Some(other);
+        for i in 0..4 {
+            assert_eq!(judge(&mut rec, &mut cand, seen(at(1200), "Globex call"), false, at(5), after(20 + 5 * i)), Judged::Same, "look {i}: not asked again");
+        }
     }
 
     #[test]
