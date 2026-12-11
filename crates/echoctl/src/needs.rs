@@ -412,7 +412,7 @@ fn plugin_row(name: &str, plugin: &str, key: &str, it: &Value) -> Value {
     let title: String = it["title"].as_str().unwrap_or(key).chars().take(120).collect();
     let why: String = it["why"].as_str().unwrap_or("").chars().take(200).collect();
     json!({"id": format!("plugin:{plugin}:{key}"), "source": "plugin", "plugin": plugin, "kind": if it["urgent"].as_bool().unwrap_or(false) { "hot" } else { "plugin" },
-           "where": name, "line": title, "from": why, "at": it["at"], "actions": crate::attention::plugin_acts(plugin, it)})
+           "where": name, "line": title, "from": why, "at": it["at"], "go": it["go"].as_str(), "actions": crate::attention::plugin_acts(plugin, it)})
 }
 
 /// Burning (or urgent) first, then newest first; an item with no time last.

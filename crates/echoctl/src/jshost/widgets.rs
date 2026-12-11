@@ -336,6 +336,10 @@ pub(super) fn inbox_set(id: &str, key: &str, item: Option<&Value>) -> Result<()>
     if key.is_empty() || key.len() > 80 {
         bail!("an Inbox item needs a short key");
     }
+    // Under the plugin's lock across processes (the app's host half and a CLI's), read again inside it.
+    let locks = paths::state_dir().join("plugins").join(".locks");
+    std::fs::create_dir_all(&locks)?;
+    let _lock = plugins::wait_lock(&locks.join(format!("{id}.inbox.lock")))?;
     let f = inbox_file(id);
     let mut all: serde_json::Map<String, Value> = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     match item {

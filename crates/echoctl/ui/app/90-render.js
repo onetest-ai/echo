@@ -462,10 +462,13 @@ CLICKS.push(
     const a = item && (item.actions || [])[+t.dataset.i]
     if (!a) return
     send(a.ipc)
-    S.today.needs.items = S.today.needs.items.filter((x) => x.id !== id)
-    setTimeout(() => loadToday().then(render), 1500)
+    // Working (Needs you's own mark, the same key) until the item is gone or 15 s pass: no second click meanwhile.
+    NY.busy.set(id, Date.now())
+    const poll = (n) => setTimeout(async () => { await loadAttention(true); await loadToday(); render(); if (NY.busy.has(id) && n < 8) poll(n + 1) }, 2000)
+    poll(0)
     return render()
   } },
+  { sel: '[data-needs-go]', area: 'today', when: (t) => t.dataset.needsGo, run: (t) => go(t.dataset.needsGo) },
   // Ignore: off Needs you now at once, nothing else (no task, no comment, no Claude).
   { sel: '[data-needs-ignore]', area: 'today', when: (t) => t.dataset.needsIgnore, run: (t) => {
     const id = t.dataset.needsIgnore
