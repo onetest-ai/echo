@@ -456,6 +456,16 @@ CLICKS.push(
     if (!TPL.data) loadTemplates().then(render)
     return render()
   } },
+  // A plugin's button: its command runs (in the background); the item leaves until Today reads it again — gone once the plugin clears it.
+  { sel: '[data-needs-plugin]', area: 'today', when: (t) => t.dataset.needsPlugin, run: (t) => {
+    const id = t.dataset.needsPlugin, item = (((S.today && S.today.needs) || {}).items || []).find((x) => x.id === id)
+    const a = item && (item.actions || [])[+t.dataset.i]
+    if (!a) return
+    send(a.ipc)
+    S.today.needs.items = S.today.needs.items.filter((x) => x.id !== id)
+    setTimeout(() => loadToday().then(render), 1500)
+    return render()
+  } },
   // Ignore: off Needs you now at once, nothing else (no task, no comment, no Claude).
   { sel: '[data-needs-ignore]', area: 'today', when: (t) => t.dataset.needsIgnore, run: (t) => {
     const id = t.dataset.needsIgnore

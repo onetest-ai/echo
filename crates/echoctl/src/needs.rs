@@ -395,6 +395,34 @@ pub fn view() -> Value {
     json!({"items": items, "checked_at": st["checked_at"], "errors": st["errors"], "signed_in": graph::account().is_some()})
 }
 
+/// Needs you now with what plugins ask the user to decide (`ctx.inbox.set`): the plugin's name as where it came from,
+/// its title as the line, its why under it, its own buttons; merged with Teams and mail, urgent ones with the burning.
+pub fn with_plugins(#[allow(unused_mut)] mut v: Value) -> Value {
+    #[cfg(feature = "js")]
+    {
+        let names: std::collections::HashMap<String, String> = crate::plugins::enabled().into_iter().map(|p| (p.id, p.name)).collect();
+        let rows = crate::jshost::inbox_items().into_iter().map(|(p, k, it)| plugin_row(names.get(&p).map_or(p.as_str(), String::as_str), &p, &k, &it)).collect();
+        v["items"] = json!(merged(v["items"].as_array().cloned().unwrap_or_default(), rows));
+    }
+    v
+}
+
+#[cfg(feature = "js")]
+fn plugin_row(name: &str, plugin: &str, key: &str, it: &Value) -> Value {
+    let title: String = it["title"].as_str().unwrap_or(key).chars().take(120).collect();
+    let why: String = it["why"].as_str().unwrap_or("").chars().take(200).collect();
+    json!({"id": format!("plugin:{plugin}:{key}"), "source": "plugin", "plugin": plugin, "kind": if it["urgent"].as_bool().unwrap_or(false) { "hot" } else { "plugin" },
+           "where": name, "line": title, "from": why, "at": it["at"], "actions": crate::attention::plugin_acts(plugin, it)})
+}
+
+/// Burning (or urgent) first, then newest first; an item with no time last.
+#[cfg_attr(not(feature = "js"), allow(dead_code))]
+fn merged(mut items: Vec<Value>, rows: Vec<Value>) -> Vec<Value> {
+    items.extend(rows);
+    items.sort_by_key(|x| (x["kind"] != "hot", std::cmp::Reverse(at(&x["at"]))));
+    items
+}
+
 /// An item of Needs you now by its id, as it was read (for `echo://needs/<id>` and Claude's work on it): from the
 /// list, or — once decided and gone from it at the next read — from its decision, which keeps a copy.
 pub fn item(id: &str) -> Option<Value> {
@@ -492,6 +520,28 @@ pub fn start_scheduler() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plugins_items_join_teams_and_mail_urgent_with_the_burning_then_newest_first_and_one_with_no_time_last() {
+        let row = |id: &str, kind: &str, at: Option<&str>| json!({"id": id, "kind": kind, "at": at});
+        let items = vec![row("teams-old", "tag", Some("2026-12-10T08:00:00Z")), row("mail-hot", "hot", Some("2026-12-10T07:00:00Z"))];
+        let plugins = vec![row("plugin:work-time:place", "plugin", Some("2026-12-10T09:30:00.5+00:00")), row("plugin:crm:late", "hot", Some("2026-12-10T08:30:00+02:00")),
+                           row("plugin:old:no-time", "plugin", None)];
+        let ids: Vec<String> = merged(items, plugins).iter().map(|x| x["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(ids, ["mail-hot", "plugin:crm:late", "plugin:work-time:place", "teams-old", "plugin:old:no-time"]);
+    }
+
+    #[cfg(feature = "js")]
+    #[test]
+    fn a_plugins_item_reads_as_its_plugin_its_title_and_why_with_its_own_buttons() {
+        let it = json!({"title": "Place 5 h of work", "why": "maybe Acme or Globex", "urgent": true, "at": "2026-12-10T09:00:00Z",
+                        "actions": [{"label": "Put in Acme", "command": "place", "args": {"thread": "acme"}, "primary": true}, {"label": "no command"}]});
+        let r = plugin_row("Work time", "work-time", "place-1", &it);
+        assert_eq!((r["id"].as_str(), r["source"].as_str(), r["kind"].as_str(), r["where"].as_str(), r["line"].as_str(), r["from"].as_str()),
+                   (Some("plugin:work-time:place-1"), Some("plugin"), Some("hot"), Some("Work time"), Some("Place 5 h of work"), Some("maybe Acme or Globex")));
+        assert_eq!(r["actions"], json!([{"label": "Put in Acme", "primary": true, "ipc": {"cmd": "plugin_call", "id": "work-time", "command": "place", "args": {"thread": "acme"}}}]), "a button without a command isn't drawn");
+        assert_eq!(plugin_row("W", "w", "k", &json!({}))["line"], "k", "no title: its key");
+    }
 
     #[test]
     fn teams_links_open_the_app_and_automated_mail_is_left_out() {

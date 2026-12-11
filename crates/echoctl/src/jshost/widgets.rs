@@ -339,8 +339,14 @@ pub(super) fn inbox_set(id: &str, key: &str, item: Option<&Value>) -> Result<()>
     let f = inbox_file(id);
     let mut all: serde_json::Map<String, Value> = std::fs::read(&f).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     match item {
+        // `at`: when the key was first raised, kept when the plugin sets it again (Needs you now sorts by it).
         Some(v) => {
-            all.insert(key.into(), v.clone());
+            let at = all.get(key).and_then(|o| o.get("at")).cloned().unwrap_or_else(|| json!(chrono::Utc::now().to_rfc3339()));
+            let mut v = v.clone();
+            if let Some(o) = v.as_object_mut() {
+                o.insert("at".into(), at);
+            }
+            all.insert(key.into(), v);
         }
         None => {
             all.remove(key);
@@ -366,6 +372,21 @@ pub fn inbox_items() -> Vec<(String, String, Value)> {
 mod forget_tests {
     use super::*;
     use crate::today_layout::Page;
+
+    #[test]
+    fn an_inbox_item_keeps_when_it_was_first_raised_while_its_plugin_sets_it_again() {
+        let (_env, _root) = paths::testenv::folders("inbox-at");
+        let read = || -> Value { serde_json::from_slice(&std::fs::read(inbox_file("demo")).unwrap()).unwrap() };
+        inbox_set("demo", "k", Some(&json!({"title": "First"}))).unwrap();
+        let first = read()["k"]["at"].clone();
+        assert!(first.as_str().is_some_and(|t| chrono::DateTime::parse_from_rfc3339(t).is_ok()), "{first}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        inbox_set("demo", "k", Some(&json!({"title": "Again", "at": "1999-01-01T00:00:00Z"}))).unwrap();
+        assert_eq!((read()["k"]["title"].as_str(), &read()["k"]["at"]), (Some("Again"), &first), "set again: its title changes, its time stays (a plugin's own `at` too)");
+        inbox_set("demo", "k", None).unwrap();
+        inbox_set("demo", "k", Some(&json!({"title": "Back"}))).unwrap();
+        assert_ne!(read()["k"]["at"], first, "cleared and raised again: a new time");
+    }
 
     #[test]
     fn answers_go_with_their_page_their_dashboards_and_a_dashboard_on_every_page() {

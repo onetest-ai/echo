@@ -63,6 +63,10 @@ function paletteItems(target) {
     // Needs you now; meetings still to come: their prep; each task this week: close it, or ask Claude to change it.
     for (const x of (d.needs && d.needs.items) || []) {
       const name = `${x.from || ''} — ${x.line || ''}`
+      if (x.source === 'plugin') {
+        (x.actions || []).forEach((a, i) => add('Needs you now', `${a.label}: ${x.where || ''} — ${x.line || ''}`, () => press({ needsPlugin: x.id, i }), { keywords: 'plugin' }))
+        continue
+      }
       if (x.source === 'mail') add('Needs you now', `Read and reply: ${name}`, () => press({ needsRead: x.id }), { keywords: 'mail answer' })
       else if (x.app_url || x.chat) add('Needs you now', `Reply in Teams: ${name}`, () => press({ needsOpen: x.app_url || '', chat: x.chat || '' }), { keywords: 'teams answer chat' })
       add('Needs you now', `Claude: ${name}`, () => press({ needsClaude: x.id }), { keywords: 'ask work on it yolo skill' })
