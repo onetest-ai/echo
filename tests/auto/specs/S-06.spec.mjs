@@ -164,10 +164,13 @@ scenario(test, 'S-06', 'Shape the work', () => {
     await handed.press(key('enter'))
     await expect(work.value(w.handedOverBy)).toHaveText(p.otherName)
     // 5: Due.
+    // A date a month out, from today: the card's chip names a weekday only for the coming week.
+    const day = new Date(Date.now() + 30 * 864e5)
+    const dueOn = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`
     const due = await work.editField(w.due)
-    await due.fill(p.due)
-    await expect(work.value(w.due)).toHaveText(p.dueShown)
-    await expect(work.card(p.item).getByTitle(w.dueTitle, { exact: true })).toHaveText(p.chip)
+    await due.fill(dueOn)
+    await expect(work.value(w.due)).toHaveText(await work.day(dueOn))
+    await expect(work.card(p.item).getByTitle(w.dueTitle, { exact: true })).toHaveText(await work.shortDay(dueOn))
     // 6: History, newest first, each with undo.
     const fields = [w.fields.due, w.fields.delegated_by, w.fields.internal_owner]
     for (const [k, field] of fields.entries()) {
