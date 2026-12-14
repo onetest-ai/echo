@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.18",
+    "items": [
+      { "icon": "calendar", "title": "A blocked Microsoft 365 sign-in says why", "text": "When your organisation's access policy blocks the sign-in, Echo says so and stops asking Microsoft until you sign in again.", "open": "settings" }
+    ]
+  },
+  {
     "version": "0.10.17",
     "items": [
       { "icon": "record", "title": "A second call keeps your recording", "text": "When another call starts while Echo records, the recording goes on and Echo asks whether to record the new call instead.", "open": "calls" }
