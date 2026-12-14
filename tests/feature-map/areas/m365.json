@@ -84,6 +84,15 @@
    "priority": "medium",
    "check": "agent",
    "axes": []
+  },
+  {
+   "id": "F-M365-10",
+   "feature": "A sign-in Microsoft refuses to renew (the organisation's access policy, AADSTS53003; an expired or revoked grant) fails at once with what to do — sign in again, or ask IT / set your own app registration — without Microsoft's trace ids, and Echo doesn't ask Microsoft again until the user signs in; a passing failure (offline) is tried again next time",
+   "priority": "high",
+   "check": "agent",
+   "axes": [
+    "m365.signin"
+   ]
   }
  ]
 }
