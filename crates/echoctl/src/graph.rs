@@ -47,6 +47,10 @@ struct Tokens {
     username: String,
     /// the registration these tokens belong to (a changed client id needs a new sign-in)
     client_id: String,
+    /// Why Microsoft refused to renew the sign-in (an expired or revoked grant, an organisation's access policy): no
+    /// request is made again until the user signs in again, which writes new tokens without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
 }
 
 fn token_file() -> PathBuf {
@@ -400,6 +404,7 @@ fn login_with(scopes: &str) -> Result<String> {
         expires_at: Utc::now().timestamp() + v["expires_in"].as_i64().unwrap_or(3600),
         username: username.clone(),
         client_id,
+        refused: None,
     })?;
     // Who "Me" is, for colleagues vs external in notes — only if the user hasn't set it.
     if let Ok(mut cfg) = Config::load().map_err(|e| eprintln!("settings not updated: {e:#}")) {
@@ -420,19 +425,63 @@ fn access_token() -> Result<String> {
     if t.expires_at - 120 > Utc::now().timestamp() {
         return Ok(t.access_token);
     }
+    if let Some(why) = &t.refused {
+        bail!("{why}");
+    }
     let (client_id, tenant) = app_registration();
-    let v = token_request(
+    let reply = token_request(
         &tenant,
         &form(&[("client_id", &client_id), ("grant_type", "refresh_token"), ("refresh_token", &t.refresh_token), ("scope", SCOPES)]),
-    )
-    .context("the Microsoft 365 sign-in expired — sign in again")?;
+    );
+    renewed(&mut t, reply)
+}
+
+/// The tokens after a refresh `reply`. A refusal that trying again can't change is kept with the tokens, so later
+/// calls fail at once instead of asking Microsoft every time; any other failure (offline, a server error) is tried
+/// again on the next call.
+fn renewed(t: &mut Tokens, reply: Result<Value>) -> Result<String> {
+    let v = match reply {
+        Ok(v) => v,
+        Err(e) => {
+            let e = format!("{e:#}");
+            let Some(why) = refusal(&e) else { bail!("the Microsoft 365 sign-in couldn't be renewed: {e}") };
+            // Kept only on the sign-in that was refused: a new sign-in or a renewal another process wrote meanwhile stays.
+            let _lock = crate::plugins::wait_lock_for(&token_file().with_extension("lock"), "the Microsoft 365 sign-in", Duration::from_secs(10))?;
+            match load() {
+                Some(mut now) if now.refresh_token == t.refresh_token => {
+                    now.refused = Some(why.clone());
+                    save(&now)?;
+                }
+                Some(now) if now.refused.is_none() && now.expires_at - 120 > Utc::now().timestamp() => return Ok(now.access_token),
+                _ => {}
+            }
+            bail!("{why}");
+        }
+    };
     t.access_token = v["access_token"].as_str().ok_or_else(|| anyhow!("no access token in the refresh reply"))?.to_string();
     if let Some(r) = v["refresh_token"].as_str() {
         t.refresh_token = r.to_string();
     }
     t.expires_at = Utc::now().timestamp() + v["expires_in"].as_i64().unwrap_or(3600);
-    save(&t)?;
-    Ok(t.access_token)
+    save(t)?;
+    Ok(t.access_token.clone())
+}
+
+/// What to tell the user when the token endpoint's error (`<error>: <description>`) means the sign-in can't be renewed
+/// without them; None when trying again may work.
+fn refusal(e: &str) -> Option<String> {
+    if !(e.starts_with("invalid_grant") || e.starts_with("interaction_required")) {
+        return None;
+    }
+    let code = e.split(|c: char| !c.is_ascii_alphanumeric()).find(|w| w.starts_with("AADSTS"));
+    Some(match code {
+        // Conditional Access: a policy of the organisation (device, app, place, MFA registration).
+        Some(c) if c.starts_with("AADSTS53") => format!(
+            "your organisation's access policy blocks this Microsoft 365 sign-in ({c}) — sign in again; if it's blocked there too, ask IT to allow the app or set your own app registration"
+        ),
+        Some(c) => format!("the Microsoft 365 sign-in expired — sign in again ({c})"),
+        None => "the Microsoft 365 sign-in expired — sign in again".into(),
+    })
 }
 
 /// Events between `from` and `to` (Graph shape, times in UTC), following pagination.
@@ -1180,6 +1229,67 @@ pub fn find_call_chat(recording_start: DateTime<Utc>, began: Option<DateTime<Utc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expired_sign_in() -> Tokens {
+        Tokens { access_token: "old".into(), refresh_token: "r".into(), expires_at: 0, username: "me@acme.example".into(), client_id: app_registration().0, refused: None }
+    }
+
+    #[test]
+    fn a_sign_in_microsoft_refuses_to_renew_is_not_asked_about_again_until_the_user_signs_in() {
+        let (_env, _root) = crate::paths::testenv::folders("graph-refused");
+        let mut t = expired_sign_in();
+        save(&t).unwrap();
+        // The organisation's access policy blocks the token.
+        let blocked = anyhow!("invalid_grant: AADSTS53003: Access has been blocked by Conditional Access policies. Trace ID: x");
+        let e = renewed(&mut t, Err(blocked)).unwrap_err().to_string();
+        assert!(e.contains("access policy blocks") && e.contains("AADSTS53003") && !e.contains("Trace ID"), "{e}");
+        // Kept with the tokens (checked first, so the next call can't reach Microsoft): it fails at once, with the same words.
+        assert_eq!(load().unwrap().refused.as_deref(), Some(e.as_str()));
+        let next = access_token().unwrap_err().to_string();
+        assert_eq!(next, e);
+        // Another policy of the organisation's (a device not compliant) and an expired grant, told as such, both kept.
+        let mut t = expired_sign_in();
+        save(&t).unwrap();
+        let e = renewed(&mut t, Err(anyhow!("invalid_grant: AADSTS53000: Device is not in required device state"))).unwrap_err().to_string();
+        assert!(e.contains("access policy blocks") && e.contains("(AADSTS53000)"), "{e}");
+        let mut t = expired_sign_in();
+        save(&t).unwrap();
+        let e = renewed(&mut t, Err(anyhow!("interaction_required: AADSTS50076: you must use multi-factor authentication"))).unwrap_err().to_string();
+        assert_eq!(e, "the Microsoft 365 sign-in expired — sign in again (AADSTS50076)");
+        assert_eq!(load().unwrap().refused.as_deref(), Some(e.as_str()));
+        // A new sign-in writes tokens without it.
+        save(&expired_sign_in()).unwrap();
+        assert!(load().unwrap().refused.is_none());
+        assert!(!std::fs::read_to_string(token_file()).unwrap().contains("refused"), "the file as before");
+    }
+
+    #[test]
+    fn a_refusal_that_comes_back_after_a_new_sign_in_leaves_the_new_sign_in_alone() {
+        let (_env, _root) = crate::paths::testenv::folders("graph-refused-late");
+        let mut t = expired_sign_in();
+        // While the renewal was out, the user signed in again (or another process renewed it).
+        let fresh = Tokens { access_token: "fresh".into(), refresh_token: "r-new".into(), expires_at: Utc::now().timestamp() + 3600, ..expired_sign_in() };
+        save(&fresh).unwrap();
+        let tok = renewed(&mut t, Err(anyhow!("invalid_grant: AADSTS53003: blocked"))).unwrap();
+        assert_eq!(tok, "fresh", "the new sign-in's token");
+        let now = load().unwrap();
+        assert!(now.refused.is_none() && now.refresh_token == "r-new", "the new sign-in kept as it was");
+    }
+
+    #[test]
+    fn a_renewal_that_failed_for_a_passing_reason_is_tried_again_on_the_next_call() {
+        let (_env, _root) = crate::paths::testenv::folders("graph-renew-offline");
+        let mut t = expired_sign_in();
+        save(&t).unwrap();
+        let e = renewed(&mut t, Err(anyhow!("curl: (6) Could not resolve host"))).unwrap_err().to_string();
+        assert!(e.contains("couldn't be renewed") && e.contains("Could not resolve host"), "{e}");
+        assert!(load().unwrap().refused.is_none(), "nothing kept: tried again next time");
+        assert!(refusal("temporarily_unavailable: AADSTS50196").is_none());
+        // A good reply renews it.
+        let tok = renewed(&mut t, Ok(json!({"access_token": "new", "refresh_token": "r2", "expires_in": 3600}))).unwrap();
+        assert_eq!(tok, "new");
+        assert_eq!(load().unwrap().refresh_token, "r2");
+    }
 
     #[test]
     fn a_request_to_microsoft_is_traced_by_its_method_and_url_never_its_headers() {
