@@ -81,7 +81,7 @@ reads the data folder's files.
   the app (`window::browser::watch_requests`, every 80 ms) hands it to the tray loop (`UiEvent::Browser`), which runs it
   on the window's view; a request older than 30 s is dropped. Screenshots are PNG files beside them; Claude's calls are
   logged in `calls.jsonl` there; answers and screenshots no one took are removed after 5 minutes, the log kept to its
-  last half past 1 MB (`sweep_old`); the folder is never backed up (`backup`, this computer's). A request with `bg`
+  last half of lines past 1 MB (`sweep_old`); the folder is never backed up (`backup`, this computer's). A request with `bg`
   (a run Echo started in the background) never brings the window up, opens only local pages and reads only while a
   local page shows. A screenshot answer is taken only as `shot-*.png` in that folder (`shot_file`). Evidence:
   `window::browser::ask`, `EchoWindow::browser_tool`
@@ -94,7 +94,7 @@ reads the data folder's files.
   the slot checked with `elementFromPoint` every 150 ms). Its page reports where it is (`browser_seen`) through the
   window's IPC closure; the page asks for it on load (`browser_sync`).
 - Local pages: `echo-file://<folder id>/<path>` (Windows: `http://echo-file.localhost/<folder id>/<path>`), the folder
-  id a hash of the folder's real path, each folder an origin. Folders: the open threads' folder sources and every
+  id a hash of this Echo's random `<config dir>/browser-salt` and the folder's real path (not guessable), each folder an origin. Folders: the open threads' folder sources and every
   plugin's granted folders (`window::browser::roots`); a path is resolved with `grants::inside`; a hidden name
   (`.git`, `.env`) anywhere in it is not served; a request whose `Origin` or `Referer` is another page's (a web page,
   another folder) is refused (403). Served with `Content-Security-Policy: default-src 'self' 'unsafe-inline'

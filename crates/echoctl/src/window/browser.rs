@@ -42,10 +42,27 @@ pub fn roots() -> Vec<PathBuf> {
     out
 }
 
-/// A folder's name in its pages' addresses: stable, and its own origin.
+/// A random word of this Echo's, made once (`<config dir>/browser-salt`): folder names in addresses can't be guessed
+/// from a folder's path, so a web page can't name a local file to load it.
+fn salt() -> String {
+    let f = paths::config_dir().join("browser-salt");
+    if let Ok(s) = std::fs::read_to_string(&f) {
+        if s.trim().len() >= 16 {
+            return s.trim().to_string();
+        }
+    }
+    let mut b = [0u8; 16];
+    let _ = getrandom::fill(&mut b);
+    let s: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let _ = std::fs::create_dir_all(paths::config_dir());
+    let _ = paths::write_atomic(&f, s.as_bytes());
+    s
+}
+
+/// A folder's name in its pages' addresses: stable, its own origin, and not guessable from its path.
 fn root_id(dir: &Path) -> String {
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in dir.to_string_lossy().as_bytes() {
+    for b in salt().as_bytes().iter().chain(dir.to_string_lossy().as_bytes()) {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
@@ -302,8 +319,8 @@ fn sweep_old() {
     let log = requests_dir().join("calls.jsonl");
     if std::fs::metadata(&log).is_ok_and(|m| m.len() > 1_000_000) {
         if let Ok(t) = std::fs::read_to_string(&log) {
-            let keep = &t[t.len() / 2..];
-            let keep = keep.split_once('\n').map_or("", |(_, r)| r);
+            let lines: Vec<&str> = t.lines().collect();
+            let keep = lines[lines.len() / 2..].join("\n") + "\n";
             let _ = paths::write_atomic(&log, keep.as_bytes());
         }
     }
@@ -578,7 +595,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_call_log_is_trimmed_on_whole_lines_whatever_their_letters() {
+        let (_env, _root) = crate::paths::testenv::folders("browser-trim");
+        std::fs::create_dir_all(requests_dir()).unwrap();
+        let line = "{\"outcome\":\"сторінка не відповіла — ✓\"}\n";
+        std::fs::write(requests_dir().join("calls.jsonl"), line.repeat(1_000_000 / line.len() + 10)).unwrap();
+        sweep_old();
+        let t = std::fs::read_to_string(requests_dir().join("calls.jsonl")).unwrap();
+        assert!(t.len() < 1_000_000 && t.lines().all(|l| l == line.trim_end()));
+    }
+
+    #[test]
     fn a_folder_is_named_the_same_each_time_and_two_folders_differently() {
+        let (_env, _root) = crate::paths::testenv::folders("browser-ids");
         assert_eq!(root_id(Path::new("/a/b")), root_id(Path::new("/a/b")));
         assert_ne!(root_id(Path::new("/a/b")), root_id(Path::new("/a/c")));
     }
