@@ -92,7 +92,7 @@ window.addEventListener('message', (e) => {
     S.selNote = { t, quote: d.quote.slice(0, 300), where: typeof d.section === 'string' ? d.section.slice(0, 80) : '', x: r.left + d.x, y: r.top + d.y, open: false, menu: true }
     showSelPop()
   }
-  else if (d.echo === 'open' && typeof d.url === 'string' && /^https:\/\//i.test(d.url)) send({ cmd: 'open_url', url: d.url })
+  else if (d.echo === 'open' && typeof d.url === 'string' && /^https:\/\//i.test(d.url)) openWeb(d.url, d.system === true)
   else if (d.echo === 'link' && typeof d.link === 'string' && /^echo:\/\//i.test(d.link)) window.echo.openLink(d.link, true)
   // A diagram mermaid couldn't parse: the app has the call's profile repair that block (`diagrams::repair`, once).
   else if (d.echo === 'diagram' && Number.isInteger(d.index) && d.index >= 0 && typeof d.error === 'string') send({ cmd: 'repair_diagram', call: S.selected, index: d.index, error: d.error.slice(0, 600) })

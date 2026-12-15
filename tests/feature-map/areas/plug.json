@@ -1091,6 +1091,13 @@
    "axes": [
     "plugin.uses"
    ]
+  },
+  {
+   "id": "F-PLUG-164",
+   "feature": "A plugin whose sheet names uses.browser opens a web address, or a file in a folder it may read, in Echo's Browser panel (ctx.browser.open); one without it, or a path outside its folders, is refused saying why",
+   "priority": "medium",
+   "check": "agent",
+   "axes": []
   }
  ]
 }

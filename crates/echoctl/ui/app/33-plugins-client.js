@@ -271,6 +271,16 @@ function pluginCtx(id) {
         return pluginValue(await pluginPost(id, 'reveal', { root: String(root == null ? '' : root), path: path == null ? '' : String(path) }))
       },
     },
+    /** Echo's Browser panel (`uses.browser`): `open(url)` a web address, or `open({root, path})` a page in a folder the
+     *  user gave it (`root` as `ctx.fs.folders()` names it); the panel shows it. Echo checks the rest. */
+    browser: {
+      open: async (target) => {
+        const body = typeof target === 'string' ? { url: target } : { root: String((target && target.root) || ''), path: String((target && target.path) || '') }
+        const to = pluginValue(await pluginPost(id, 'browser', body))
+        send({ cmd: 'browser_open', to })
+        return to
+      },
+    },
     /** Open one of Echo's own panel views, e.g. `claude-folder` (the Claude · Echo folder session). */
     openEchoPanel: (view) => { if (view.includes(':')) return; go('calls'); setTimeout(() => { Layout.show(view, panelViews()); layoutChanged() }, 50) },
     /** Where the window is: the activity and the Settings section (`#settings/<plugin>:<id>`). */

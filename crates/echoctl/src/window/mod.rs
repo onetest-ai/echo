@@ -28,6 +28,8 @@ use crate::{calls, paths, watch};
 mod activity;
 mod assets;
 mod backup;
+pub(crate) mod browser;
+pub(crate) mod browser_mcp;
 mod call;
 mod calendar;
 mod export;
@@ -58,6 +60,9 @@ pub fn base_url() -> &'static str {
 pub struct EchoWindow {
     pub window: Window,
     pub webview: WebView,
+    /// The Browser panel's own view (`browser`), and how it tells the page where it is.
+    pub browser: browser::Browser,
+    tell: std::rc::Rc<dyn Fn(String)>,
     /// Windows: Echo's own title bar is on, and the maximised state the page was last told (`report_maximized`).
     #[cfg(windows)]
     own: std::cell::Cell<bool>,
@@ -140,8 +145,69 @@ impl EchoWindow {
             Some(WindowCmd::Sync) => self.tell_page(),
             #[cfg(not(windows))]
             Some(WindowCmd::Sync) => {}
+            Some(WindowCmd::BrowserPlace(at)) => self.browser.place(at),
+            Some(WindowCmd::BrowserOpen(what)) => drop(self.browser_open(&what)),
+            Some(WindowCmd::BrowserStop) => self.browser.stop(),
+            // The page (re)loaded: the panel shows the page its view has open.
+            Some(WindowCmd::BrowserSync) => {
+                if let Some(url) = self.browser.url() {
+                    let _ = self.webview.evaluate_script(&format!("window.echo && window.echo.browserShow && window.echo.browserShow({})", json!(url)));
+                }
+            }
+            Some(WindowCmd::BrowserNav(how)) => match how.as_str() {
+                "back" => self.browser.back(),
+                "forward" => self.browser.forward(),
+                _ => self.browser.reload(),
+            },
+            Some(WindowCmd::BrowserSeen(v)) => {
+                let _ = self.webview.evaluate_script(&format!("window.echo && window.echo.browserSeen && window.echo.browserSeen({v})"));
+            }
             None => {}
         }
+    }
+
+    /// Open a page in the Browser panel (a web address, or a file in a folder the user gave Echo) and show the panel:
+    /// its address, or why not (the page says so too).
+    pub fn browser_open(&self, what: &str) -> Result<String, String> {
+        let shown = browser::target(what).and_then(|url| {
+            self.browser.open(&self.window, &self.tell, &url)?;
+            Ok(url)
+        });
+        let js = match &shown {
+            Ok(url) => format!("window.echo && window.echo.browserShow && window.echo.browserShow({})", json!(url)),
+            Err(e) => format!("window.echo && window.echo.notice && window.echo.notice({})", json!(format!("{e:#}"))),
+        };
+        let _ = self.webview.evaluate_script(&js);
+        shown.map_err(|e| format!("{e:#}"))
+    }
+
+    /// One of Claude's tools (`echoctl browser`, `echo_browser`): the page shows "Claude is using the browser" while
+    /// they come, and the answer goes back under `id`.
+    pub fn browser_tool(&self, id: &str, req: &Value) {
+        let op = req["op"].as_str().unwrap_or("");
+        // A run Echo started in the background: local pages only — never a web page, where the user may be signed in.
+        if req["bg"] == true {
+            let to = req["args"]["to"].as_str().unwrap_or("");
+            let refused = if !browser::background_may(op) {
+                Some(format!("{op} isn't available in a run Echo started in the background"))
+            } else if op == "open" && browser::target(to).map_or(true, |u| u.starts_with("http")) {
+                Some("a run Echo started in the background opens only pages in the folders you gave Echo".to_string())
+            } else if op != "open" && !self.browser.shows_local() {
+                Some("the Browser panel shows a web page: a run Echo started in the background reads only local pages".to_string())
+            } else {
+                None
+            };
+            if let Some(why) = refused {
+                return browser::answer(id, Err(why));
+            }
+        }
+        let _ = self.webview.evaluate_script("window.echo && window.echo.browserBusy && window.echo.browserBusy()");
+        if op == "open" {
+            let r = self.browser_open(req["args"]["to"].as_str().unwrap_or("")).map(|url| json!({"url": url}));
+            return browser::answer(id, r);
+        }
+        let id = id.to_string();
+        self.browser.tool(op, &req["args"], move |r| browser::answer(&id, r));
     }
 
     /// Windows: after a page command, drop or bring back the system title bar if it set "Echo's own title bar" (the
@@ -248,6 +314,7 @@ pub fn open<T: 'static>(
     };
     let to_app = std::rc::Rc::new(ipc);
     let from_page_to_app = to_app.clone();
+    let tell: std::rc::Rc<dyn Fn(String)> = to_app.clone();
     let builder = WebViewBuilder::new()
         // Answered off the main thread: a calendar request may wait on Microsoft 365.
         .with_asynchronous_custom_protocol("echo".into(), |_id, req, responder| {
@@ -302,6 +369,8 @@ pub fn open<T: 'static>(
     Ok(EchoWindow {
         window,
         webview,
+        browser: Default::default(),
+        tell,
         #[cfg(windows)]
         own: std::cell::Cell::new(own),
         #[cfg(windows)]
@@ -688,6 +757,14 @@ pub enum WindowCmd {
     ResizeTop(tao::window::ResizeDirection),
     /// The page loaded: tell it the title bar and maximised state.
     Sync,
+    /// The Browser panel: where the page placed it (`None`: hidden), a page to open, back / forward / reload, and what
+    /// its view reports (the address it reached, its title) for the page's address bar.
+    BrowserPlace(Option<(f64, f64, f64, f64)>),
+    BrowserOpen(String),
+    BrowserNav(String),
+    BrowserSeen(Value),
+    BrowserStop,
+    BrowserSync,
 }
 
 pub fn window_cmd(msg: &str) -> Option<WindowCmd> {
@@ -697,6 +774,15 @@ pub fn window_cmd(msg: &str) -> Option<WindowCmd> {
         "window_zoom" => Some(WindowCmd::Zoom),
         "window_min" => Some(WindowCmd::Minimize),
         "window_sync" => Some(WindowCmd::Sync),
+        "browser_place" => Some(WindowCmd::BrowserPlace(match (v["x"].as_f64(), v["y"].as_f64(), v["w"].as_f64(), v["h"].as_f64()) {
+            (Some(x), Some(y), Some(w), Some(h)) if w > 0.0 && h > 0.0 => Some((x, y, w, h)),
+            _ => None,
+        })),
+        "browser_open" => Some(WindowCmd::BrowserOpen(v["to"].as_str()?.to_string())),
+        "browser_stop" => Some(WindowCmd::BrowserStop),
+        "browser_sync" => Some(WindowCmd::BrowserSync),
+        "browser_nav" => Some(WindowCmd::BrowserNav(v["how"].as_str()?.to_string())),
+        "browser_seen" => Some(WindowCmd::BrowserSeen(json!({"url": v["url"], "title": v["title"]}))),
         "window_resize_top" => Some(WindowCmd::ResizeTop(match v["edge"].as_str()? {
             "n" => tao::window::ResizeDirection::North,
             "nw" => tao::window::ResizeDirection::NorthWest,

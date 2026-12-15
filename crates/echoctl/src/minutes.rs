@@ -1084,7 +1084,7 @@ const EMBED_JS: &str = "(function () {
     if (!a) return;
     e.preventDefault();
     var u = a.getAttribute('href') || a.getAttributeNS(XLINK, 'href') || '';
-    if (/^https:\\/\\//i.test(u)) post({ echo: 'open', url: u });
+    if (/^https:\\/\\//i.test(u)) post({ echo: 'open', url: u, system: !!(e.metaKey || e.ctrlKey) });
     else if (/^echo:\\/\\//i.test(u)) post({ echo: 'link', link: u });
   }, true);
   // Words selected here: the window tells Echo's Claude terminals what \"this\" is.

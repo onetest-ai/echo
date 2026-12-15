@@ -76,6 +76,40 @@ reads the data folder's files.
 - A per-call request from the CLI or the page is one named file, `notes-<call>.request`, taken in one handler
   (`notes::handle_requests`).
 
+- The Browser panel's tools (`echoctl browser …`, the `echo_browser` MCP server) are one request each,
+  `<data>/.echo/browser/<id>.request` (`{op, args}`), answered in `<id>.answer` (`{ok}` or `{error}`): a thread of
+  the app (`window::browser::watch_requests`, every 80 ms) hands it to the tray loop (`UiEvent::Browser`), which runs it
+  on the window's view; a request older than 30 s is dropped. Screenshots are PNG files beside them; Claude's calls are
+  logged in `calls.jsonl` there; answers and screenshots no one took are removed after 5 minutes, the log kept to its
+  last half of lines past 1 MB (`sweep_old`); the folder is never backed up (`backup`, this computer's). A request with `bg`
+  (a run Echo started in the background) never brings the window up, opens only local pages and reads only while a
+  local page shows. A screenshot answer is taken only as `shot-*.png` in that folder (`shot_file`). Evidence:
+  `window::browser::ask`, `EchoWindow::browser_tool`
+
+## The Browser panel
+
+- A native child web view of the window (`wry::WebViewBuilder::build_as_child`), not part of the page: the page draws
+  the panel's address bar and Claude's bar, and places the view on its slot (`browser_place`, the slot's rectangle),
+  hiding it (`browser_place` without one) when the panel closes or anything covers the slot (`browserPlace`: points of
+  the slot checked with `elementFromPoint` every 150 ms). Its page reports where it is (`browser_seen`) through the
+  window's IPC closure; the page asks for it on load (`browser_sync`).
+- Local pages: `echo-file://<folder id>/<path>` (Windows: `http://echo-file.localhost/<folder id>/<path>`), the folder
+  id a hash of this Echo's random `<config dir>/browser-salt` and the folder's real path (not guessable), each folder an origin. Folders: the open threads' folder sources and every
+  plugin's granted folders (`window::browser::roots`); a path is resolved with `grants::inside`; a hidden name
+  (`.git`, `.env`) anywhere in it is not served; a request whose `Origin` or `Referer` is another page's (a web page,
+  another folder) is refused (403). Served with `Content-Security-Policy: default-src 'self' 'unsafe-inline'
+  'unsafe-eval' data: blob: https:; connect-src 'self'; form-action 'self'; frame-src 'self'` and `Cache-Control:
+  no-store`. The view never navigates to this computer's own addresses (`localhost`, `127.*`, `::1`, `0.0.0.0`:
+  `loopback`). macOS only for now: elsewhere `open` says the panel comes to Windows later.
+- Website data: one persistent store per config folder (`window::browser::store_id`, macOS 14+). Downloads and popups
+  of https pages go to the system browser; permissions are denied; `mailto:`, `tel:` and `msteams:` go to the system.
+- Each tray tick a local page whose file, or a web file beside it (html, css, js, json, images, fonts; one level of
+  folders, at most 400), changed loads
+  again, its scroll kept through `sessionStorage` (`Browser::follow_files`).
+- The tools run `window/browser_agent.js` in the page (refs `eN` held on `document` under `Symbol.for('echo.browser')`);
+  an init script logs the console and errors for `console` and marks the user's own presses and keys
+  (`isTrusted`), which pause Claude's actions for 8 s; Stop refuses them for 2 minutes.
+
 ## Events, background work, polling
 
 - Clients learn what happened from `events.jsonl`, written by `watch::emit`, tailed and never replayed.

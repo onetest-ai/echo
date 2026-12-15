@@ -182,6 +182,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<cli::app::AppCmd>,
     },
+    /// The Browser panel in the Echo window: `open <path|url>` shows a web page, or a page in a folder you gave Echo
+    #[cfg(feature = "tray")]
+    Browser {
+        #[command(subcommand)]
+        cmd: cli::app::BrowserCmd,
+    },
     /// The data folder (calls + settings): show it, or choose another one
     Home {
         #[command(subcommand)]
@@ -921,6 +927,8 @@ fn main() -> Result<()> {
         Cmd::Meeting { cmd: cli::capture::MeetingCmd::Attach { call, file } } => meeting::attach(&call, &file),
         Cmd::Watch { app, no_tray } => app::run(app, !no_tray, false),
         Cmd::App { cmd } => cli::app::app(cmd),
+        #[cfg(feature = "tray")]
+        Cmd::Browser { cmd } => cli::app::browser(cmd),
         Cmd::Home { cmd } => cli::app::home(cmd),
         Cmd::Calendar { cmd } => cli::calendar::calendar(cmd),
         Cmd::Notes { call, wait, auto, session: _, profile, without_policy } => cli::calls::notes(call, wait, auto, profile, without_policy),

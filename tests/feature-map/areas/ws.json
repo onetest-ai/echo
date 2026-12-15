@@ -94,6 +94,48 @@
    "priority": "medium",
    "check": "agent",
    "axes": []
+  },
+  {
+   "id": "F-WS-12",
+   "feature": "A Browser panel in the window's right panel shows a web page (https, the network as the computer has it) or a local page from a folder the user gave Echo (an open thread's folder, a folder given to a plugin) on a live web view of its own: its scripts run, relative styles and images resolve, its localStorage stays across reloads; an address bar with back, forward and reload; `echoctl browser open <path|url>` opens it and a path outside those folders is refused saying why",
+   "priority": "high",
+   "check": "agent",
+   "axes": []
+  },
+  {
+   "id": "F-WS-13",
+   "feature": "A local page in the Browser panel can't reach the computer's own services, Echo's page or API, file: addresses, a file outside its folder or a hidden file (.git, .env), nor send anything out of its folder (no fetch, socket or form beyond it); a web page can't load a folder's files; each folder is an origin of its own (macOS)",
+   "priority": "critical",
+   "check": "agent",
+   "axes": []
+  },
+  {
+   "id": "F-WS-14",
+   "feature": "A local page shown in the Browser panel loads again within 2 s when its file or a file beside it changes on disk, where the user had scrolled",
+   "priority": "high",
+   "check": "agent",
+   "axes": []
+  },
+  {
+   "id": "F-WS-15",
+   "feature": "Claude in Echo's sessions has the Browser panel's tools (echo_browser): open, snapshot (an outline with refs), click, type, select, key, navigate, wait, console, screenshot (an image), on the view the user sees; what a page says comes marked as page content; typing into a password field and sending a form on a web page are refused; a run Echo starts on its own gets only open, snapshot, screenshot, wait and console, opens only pages in the given folders without bringing the window up, and reads only while a local page shows; each call is logged in .echo/browser/calls.jsonl; `echoctl browser …` is the same from the CLI",
+   "priority": "high",
+   "check": "agent",
+   "axes": []
+  },
+  {
+   "id": "F-WS-16",
+   "feature": "While Claude uses the Browser panel a bar says so with Stop: Stop keeps Claude's tools out for 2 minutes; the user's own press or key in the page pauses Claude's actions for a few seconds; the panel hides its view while ⌘K, a menu or a dialog covers it",
+   "priority": "high",
+   "check": "person",
+   "axes": []
+  },
+  {
+   "id": "F-WS-17",
+   "feature": "A web link clicked in the minutes or in Recall opens in the Browser panel; with ⌘ (Ctrl), or a Teams or Outlook address, in the system's browser or app",
+   "priority": "medium",
+   "check": "person",
+   "axes": []
   }
  ]
 }

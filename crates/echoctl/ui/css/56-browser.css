@@ -1,0 +1,7 @@
+/* The Browser panel: the address bar over the slot the native view is placed on. */
+.browser { display: flex; flex-direction: column; height: 100%; }
+.browser-bar { display: flex; gap: 4px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); }
+.browser-address { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line, rgba(127,127,127,.3)); background: transparent; color: inherit; }
+.browser-slot { flex: 1; min-height: 0; position: relative; }
+.browser-busy { display: flex; align-items: center; gap: 8px; padding: 4px 10px; font-size: 12px; background: var(--accent-soft, rgba(124, 92, 255, .14)); }
+.browser-busy .grow { flex: 1; }
