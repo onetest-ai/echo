@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.19",
+    "items": [
+      { "icon": "layout", "title": "A browser in the side panel", "text": "Open web pages and the HTML pages in your threads' folders in the right panel, and Claude can show you what it built there and check it.", "open": "today" }
+    ]
+  },
+  {
     "version": "0.10.18",
     "items": [
       { "icon": "calendar", "title": "A blocked Microsoft 365 sign-in says why", "text": "When your organisation's access policy blocks the sign-in, Echo says so and stops asking Microsoft until you sign in again.", "open": "settings" }
