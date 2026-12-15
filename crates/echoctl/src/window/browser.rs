@@ -120,14 +120,23 @@ fn loopback(url: &str) -> bool {
     let Some(rest) = url.split_once("://").map(|(_, r)| r) else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
     let host = if host.starts_with('[') { host.split(']').next().unwrap_or("").trim_start_matches('[') } else { host.split(':').next().unwrap_or("") };
-    host == "localhost" || host.ends_with(".localhost") && !host.starts_with(&format!("{SCHEME}.")) || host.starts_with("127.") || host == "0.0.0.0" || host == "::1" || host == "0"
+    let host = host.trim_end_matches('.');
+    host == "localhost" || host.ends_with(".localhost") && !host.starts_with(&format!("{SCHEME}.")) || host.starts_with("127.") || host == "0.0.0.0" || host == "0"
+        || host == "::1" || host == "::" || host.starts_with("::ffff:127.") || host.starts_with("::ffff:7f")
 }
 
-/// An address's scheme, host and port (`http://localhost:3000`), lowercased.
+/// An address's scheme, host and port (`http://localhost:3000`), lowercased, as the view writes it: no user, no
+/// default port.
 fn origin(url: &str) -> String {
     let l = url.to_ascii_lowercase();
     let Some((scheme, rest)) = l.split_once("://") else { return l };
-    format!("{scheme}://{}", rest.split(['/', '?', '#']).next().unwrap_or(""))
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
+    let host = match scheme {
+        "http" => host.strip_suffix(":80").unwrap_or(host),
+        "https" => host.strip_suffix(":443").unwrap_or(host),
+        _ => host,
+    };
+    format!("{scheme}://{host}")
 }
 
 /// Whether the panel goes to `url` (lowercased): the web and local pages, never this computer itself — except the one
@@ -434,7 +443,7 @@ impl Browser {
             v.load_url(url)?;
             return Ok(());
         }
-        let (seen, titled, typed) = (tell.clone(), tell.clone(), self.typed.clone());
+        let (seen, titled, typed, left) = (tell.clone(), tell.clone(), self.typed.clone(), self.typed.clone());
         // Hidden until the page places it, at a desktop's size so its page lays out (and Claude's tools read it) meanwhile.
         let (x, y, w, h) = self.place.get().unwrap_or((0.0, 0.0, 1280.0, 800.0));
         let builder = WebViewBuilder::new()
@@ -465,6 +474,13 @@ impl Browser {
             })
             .with_permission_handler(|_| PermissionResponse::Deny)
             .with_on_page_load_handler(move |e, url| {
+                // The user left the address they typed: the way back to this computer closes, before the next page runs.
+                if matches!(e, PageLoadEvent::Started) {
+                    let mut t = left.lock().unwrap_or_else(|e| e.into_inner());
+                    if t.as_deref().is_some_and(|o| o != origin(&url)) {
+                        *t = None;
+                    }
+                }
                 if matches!(e, PageLoadEvent::Finished) {
                     seen(json!({"cmd": "browser_seen", "url": url}).to_string());
                 }
@@ -646,12 +662,13 @@ mod tests {
         assert!(!may_go("http://localhost:11434/api/tags", Some(&typed)));
         assert!(!may_go("http://127.0.0.1:3000/", Some(&typed)));
         assert!(may_go("https://acme.example/", Some(&typed)));
+        assert_eq!(origin("http://u@localhost:80/x"), "http://localhost");
         assert!(!may_go("file:///etc/hosts", Some(&typed)));
     }
 
     #[test]
     fn the_computers_own_addresses_are_loopback_and_the_web_and_local_pages_are_not() {
-        for u in ["http://localhost:11434/api", "http://127.0.0.1:8080", "https://[::1]:3000/", "http://0.0.0.0/", "http://x@127.0.0.1/", "http://a.localhost/"] {
+        for u in ["http://localhost:11434/api", "http://127.0.0.1:8080", "https://[::1]:3000/", "http://0.0.0.0/", "http://x@127.0.0.1/", "http://a.localhost/", "http://localhost.:11434/", "http://[::ffff:7f00:1]/", "http://[::]:8000/"] {
             assert!(loopback(u), "{u}");
         }
         for u in ["https://acme.example/", "http://intranet.acme.example/", "echo-file://f1/plan.html", "http://echo-file.localhost/f1/a.html"] {
