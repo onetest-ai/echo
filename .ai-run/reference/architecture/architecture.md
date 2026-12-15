@@ -100,7 +100,8 @@ reads the data folder's files.
   another folder) is refused (403). Served with `Content-Security-Policy: default-src 'self' 'unsafe-inline'
   'unsafe-eval' data: blob: https:; connect-src 'self'; form-action 'self'; frame-src 'self'` and `Cache-Control:
   no-store`. The view never navigates to this computer's own addresses (`localhost`, `127.*`, `::1`, `0.0.0.0`:
-  `loopback`). macOS only for now: elsewhere `open` says the panel comes to Windows later.
+  `loopback`), except the one the user typed into the address bar (`browser_open` with `typed`) and that origin's
+  own pages (`may_go`); the CLI and Claude's tools are refused one. macOS only for now: elsewhere `open` says the panel comes to Windows later.
 - Website data: one persistent store per config folder (`window::browser::store_id`, macOS 14+). Downloads and popups
   of https pages go to the system browser; permissions are denied; `mailto:`, `tel:` and `msteams:` go to the system.
 - Each tray tick a local page whose file, or a web file beside it (html, css, js, json, images, fonts; one level of

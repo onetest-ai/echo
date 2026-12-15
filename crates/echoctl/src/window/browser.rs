@@ -120,7 +120,30 @@ fn loopback(url: &str) -> bool {
     let Some(rest) = url.split_once("://").map(|(_, r)| r) else { return false };
     let host = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
     let host = if host.starts_with('[') { host.split(']').next().unwrap_or("").trim_start_matches('[') } else { host.split(':').next().unwrap_or("") };
-    host == "localhost" || host.ends_with(".localhost") && !host.starts_with(&format!("{SCHEME}.")) || host.starts_with("127.") || host == "0.0.0.0" || host == "::1" || host == "0"
+    let host = host.trim_end_matches('.');
+    host == "localhost" || host.ends_with(".localhost") && !host.starts_with(&format!("{SCHEME}.")) || host.starts_with("127.") || host == "0.0.0.0" || host == "0"
+        || host == "::1" || host == "::" || host.starts_with("::ffff:127.") || host.starts_with("::ffff:7f")
+}
+
+/// An address's scheme, host and port (`http://localhost:3000`), lowercased, as the view writes it: no user, no
+/// default port.
+fn origin(url: &str) -> String {
+    let l = url.to_ascii_lowercase();
+    let Some((scheme, rest)) = l.split_once("://") else { return l };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("");
+    let host = match scheme {
+        "http" => host.strip_suffix(":80").unwrap_or(host),
+        "https" => host.strip_suffix(":443").unwrap_or(host),
+        _ => host,
+    };
+    format!("{scheme}://{host}")
+}
+
+/// Whether the panel goes to `url` (lowercased): the web and local pages, never this computer itself — except the one
+/// address on it the user typed into the address bar (`typed`: its origin), and that site's own pages.
+fn may_go(url: &str, typed: Option<&str>) -> bool {
+    let ours = ["https://", "http://", "about:", "blob:", "data:", &format!("{SCHEME}:")].iter().any(|s| url.starts_with(s));
+    ours && (!loopback(url) || typed.is_some_and(|t| origin(url) == t))
 }
 
 /// The folder and the path inside it an `echo-file` request names.
@@ -223,6 +246,8 @@ pub struct Browser {
     stopped: Cell<Option<std::time::Instant>>,
     /// A local page shown: its address and the newest change among its folder's files when it was last looked at.
     seen: RefCell<Option<(String, std::time::SystemTime)>>,
+    /// The address on this computer the user typed (a dev server): its origin, until anything else opens.
+    typed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// A local page's file, from its address (None for a web page, or one whose folder isn't given any more).
@@ -407,15 +432,18 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
 }
 
 impl Browser {
-    /// Open `url` (a `target`), making the view if there is none yet.
-    pub fn open(&self, window: &Window, tell: &Rc<dyn Fn(String)>, url: &str) -> anyhow::Result<()> {
+    /// Open `url` (a `target`), making the view if there is none yet; `typed`: the user typed it into the address bar,
+    /// the only way to an address on this computer itself.
+    pub fn open(&self, window: &Window, tell: &Rc<dyn Fn(String)>, url: &str, typed: bool) -> anyhow::Result<()> {
         // Windows: one origin for every folder and WebView2's shared profile — not yet.
         anyhow::ensure!(cfg!(target_os = "macos"), "the Browser panel comes to Windows later");
+        anyhow::ensure!(typed || !loopback(&url.to_ascii_lowercase()), "an address on this computer opens only when you type it into the Browser panel's address bar");
+        *self.typed.lock().unwrap_or_else(|e| e.into_inner()) = (typed && loopback(&url.to_ascii_lowercase())).then(|| origin(url));
         if let Some(v) = self.view.borrow().as_ref() {
             v.load_url(url)?;
             return Ok(());
         }
-        let (seen, titled) = (tell.clone(), tell.clone());
+        let (seen, titled, typed, left) = (tell.clone(), tell.clone(), self.typed.clone(), self.typed.clone());
         // Hidden until the page places it, at a desktop's size so its page lays out (and Claude's tools read it) meanwhile.
         let (x, y, w, h) = self.place.get().unwrap_or((0.0, 0.0, 1280.0, 800.0));
         let builder = WebViewBuilder::new()
@@ -423,9 +451,9 @@ impl Browser {
                 std::thread::spawn(move || responder.respond(respond(&req)));
             })
             // The web and local pages; anything else (mailto:, another app's scheme) goes to the system.
-            .with_navigation_handler(|url| {
+            .with_navigation_handler(move |url| {
                 let l = url.to_ascii_lowercase();
-                let ours = ["https://", "http://", "about:", "blob:", "data:", &format!("{SCHEME}:")].iter().any(|s| l.starts_with(s)) && !loopback(&l);
+                let ours = may_go(&l, typed.lock().unwrap_or_else(|e| e.into_inner()).as_deref());
                 if !ours && ["mailto:", "tel:", "msteams:"].iter().any(|s| l.starts_with(s)) {
                     open_external(&url);
                 }
@@ -446,6 +474,13 @@ impl Browser {
             })
             .with_permission_handler(|_| PermissionResponse::Deny)
             .with_on_page_load_handler(move |e, url| {
+                // The user left the address they typed: the way back to this computer closes, before the next page runs.
+                if matches!(e, PageLoadEvent::Started) {
+                    let mut t = left.lock().unwrap_or_else(|e| e.into_inner());
+                    if t.as_deref().is_some_and(|o| o != origin(&url)) {
+                        *t = None;
+                    }
+                }
                 if matches!(e, PageLoadEvent::Finished) {
                     seen(json!({"cmd": "browser_seen", "url": url}).to_string());
                 }
@@ -619,8 +654,21 @@ mod tests {
     }
 
     #[test]
+    fn the_panel_goes_to_this_computer_only_at_the_address_the_user_typed_and_its_own_pages() {
+        assert!(!may_go("http://localhost:3000/", None));
+        let typed = origin("http://LocalHost:3000/app?x=1");
+        assert_eq!(typed, "http://localhost:3000");
+        assert!(may_go("http://localhost:3000/other#a", Some(&typed)));
+        assert!(!may_go("http://localhost:11434/api/tags", Some(&typed)));
+        assert!(!may_go("http://127.0.0.1:3000/", Some(&typed)));
+        assert!(may_go("https://acme.example/", Some(&typed)));
+        assert_eq!(origin("http://u@localhost:80/x"), "http://localhost");
+        assert!(!may_go("file:///etc/hosts", Some(&typed)));
+    }
+
+    #[test]
     fn the_computers_own_addresses_are_loopback_and_the_web_and_local_pages_are_not() {
-        for u in ["http://localhost:11434/api", "http://127.0.0.1:8080", "https://[::1]:3000/", "http://0.0.0.0/", "http://x@127.0.0.1/", "http://a.localhost/"] {
+        for u in ["http://localhost:11434/api", "http://127.0.0.1:8080", "https://[::1]:3000/", "http://0.0.0.0/", "http://x@127.0.0.1/", "http://a.localhost/", "http://localhost.:11434/", "http://[::ffff:7f00:1]/", "http://[::]:8000/"] {
             assert!(loopback(u), "{u}");
         }
         for u in ["https://acme.example/", "http://intranet.acme.example/", "echo-file://f1/plan.html", "http://echo-file.localhost/f1/a.html"] {

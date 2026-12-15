@@ -1,9 +1,9 @@
 ---
 id: TC-030
-title: "`echoctl browser open` shows a page from a folder given to Echo in the Browser panel: its scripts run, its styles resolve, a click recomputes its totals and a reload keeps them (localStorage); a web page opens and Back returns; a path outside the given folders is refused"
+title: "`echoctl browser open` shows a page from a folder given to Echo in the Browser panel: its scripts run, its styles resolve, a click recomputes its totals and a reload keeps them (localStorage); a web page opens and Back returns; a path outside the given folders, and an address on this computer, are refused"
 priority: high
 type: functional
-requirements: [F-WS-12]
+requirements: [F-WS-12, F-WS-18]
 module: window
 run: agent
 platform: macos
@@ -31,6 +31,7 @@ tags: [window, browser, native]
 | 5 | `$E browser navigate reload`; `$E browser wait --text "Phase 1: 12" --ms 4000`; `$E browser screenshot --out $D/shot.png` | `{"found": true}`: the marking stayed. The PNG shows the page in its stylesheet's colours, Discovery's Phase 1 green |
 | 6 | `$E browser open /etc/hosts` | Exit 1: `/etc/hosts isn't in a folder you gave Echo (a thread's folder, or a folder given to a plugin)`; the panel keeps the plan |
 | 7 | `$E browser open https://example.com`; wait 3 s; `$E browser snapshot \| head -2`; `$E browser open $D/pages/plan.html`; `$E browser navigate back`; wait 2 s; `$E browser snapshot \| head -1` | `https://example.com/` and its title "Example Domain"; after Back the address is `https://example.com/` again |
+| 8 | `$E browser open http://localhost:11434/`; `$E browser snapshot \| head -1` | Exit 1: `an address on this computer opens only when you type it into the Browser panel's address bar`; the panel keeps its page |
 
 ## Expected Final State
 The plan is marked in the panel's own storage; nothing else changed in the data folder.

@@ -146,7 +146,7 @@ impl EchoWindow {
             #[cfg(not(windows))]
             Some(WindowCmd::Sync) => {}
             Some(WindowCmd::BrowserPlace(at)) => self.browser.place(at),
-            Some(WindowCmd::BrowserOpen(what)) => drop(self.browser_open(&what)),
+            Some(WindowCmd::BrowserOpen(what, typed)) => drop(self.browser_open(&what, typed)),
             Some(WindowCmd::BrowserStop) => self.browser.stop(),
             // The page (re)loaded: the panel shows the page its view has open.
             Some(WindowCmd::BrowserSync) => {
@@ -167,10 +167,10 @@ impl EchoWindow {
     }
 
     /// Open a page in the Browser panel (a web address, or a file in a folder the user gave Echo) and show the panel:
-    /// its address, or why not (the page says so too).
-    pub fn browser_open(&self, what: &str) -> Result<String, String> {
+    /// its address, or why not (the page says so too). `typed`: the user typed it into the panel's address bar.
+    pub fn browser_open(&self, what: &str, typed: bool) -> Result<String, String> {
         let shown = browser::target(what).and_then(|url| {
-            self.browser.open(&self.window, &self.tell, &url)?;
+            self.browser.open(&self.window, &self.tell, &url, typed)?;
             Ok(url)
         });
         let js = match &shown {
@@ -203,7 +203,7 @@ impl EchoWindow {
         }
         let _ = self.webview.evaluate_script("window.echo && window.echo.browserBusy && window.echo.browserBusy()");
         if op == "open" {
-            let r = self.browser_open(req["args"]["to"].as_str().unwrap_or("")).map(|url| json!({"url": url}));
+            let r = self.browser_open(req["args"]["to"].as_str().unwrap_or(""), false).map(|url| json!({"url": url}));
             return browser::answer(id, r);
         }
         let id = id.to_string();
@@ -760,7 +760,8 @@ pub enum WindowCmd {
     /// The Browser panel: where the page placed it (`None`: hidden), a page to open, back / forward / reload, and what
     /// its view reports (the address it reached, its title) for the page's address bar.
     BrowserPlace(Option<(f64, f64, f64, f64)>),
-    BrowserOpen(String),
+    /// What to open; whether the user typed it into the address bar.
+    BrowserOpen(String, bool),
     BrowserNav(String),
     BrowserSeen(Value),
     BrowserStop,
@@ -778,7 +779,7 @@ pub fn window_cmd(msg: &str) -> Option<WindowCmd> {
             (Some(x), Some(y), Some(w), Some(h)) if w > 0.0 && h > 0.0 => Some((x, y, w, h)),
             _ => None,
         })),
-        "browser_open" => Some(WindowCmd::BrowserOpen(v["to"].as_str()?.to_string())),
+        "browser_open" => Some(WindowCmd::BrowserOpen(v["to"].as_str()?.to_string(), v["typed"] == true)),
         "browser_stop" => Some(WindowCmd::BrowserStop),
         "browser_sync" => Some(WindowCmd::BrowserSync),
         "browser_nav" => Some(WindowCmd::BrowserNav(v["how"].as_str()?.to_string())),
