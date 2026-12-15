@@ -102,6 +102,10 @@ const selftestTerm = (windows) => windows
 // end of the selftest-terminal block
 
 window.echo = {
+  /** The Browser panel: a page opened in it (it shows), and what its view reached (`55-browser.js`). */
+  browserShow(url) { browserShow(url) },
+  browserSeen(v) { browserSeen(v) },
+  browserBusy() { browserBusy() },
   /** The app's answer to a page command (`answerReply`): how the window hands it over. */
   reply(r) { return answerReply(window.echo, r) },
   /** Files dropped on the window for a plugin's view: their handles (names, never paths), to its `ctx.onFileDrop`. */
@@ -336,6 +340,7 @@ window.echo = {
   if (S.selected) await loadCall(S.selected)
   if (S.view === 'calendar') await loadCalendar()
   render()
+  send({ cmd: 'browser_sync' }) // the page its Browser panel has open, if any (`EchoWindow::page_cmd`)
   if (!MAC) send({ cmd: 'window_sync' }) // Windows: the title bar and the maximised state (`EchoWindow::tell_page`)
   setInterval(tick, 2000)
   setInterval(() => { if (!document.hidden) tickClocks() }, 1000)

@@ -181,7 +181,7 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest && e.target.closest('[data-br-ext]')
   if (!b) return
   e.preventDefault(); e.stopPropagation()
-  send({ cmd: 'open_url', url: b.dataset.brExt })
+  openWeb(b.dataset.brExt, e.metaKey || e.ctrlKey)
 }, true)
 /** Who may speak through mail and channels (Settings → Intake), per client: senders waiting for a decision
  *  (their messages aren't read until trusted), then the trusted and ignored ones. Colleagues and the

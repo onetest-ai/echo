@@ -36,6 +36,8 @@ enum UiEvent {
     Menu(MenuId),
     /// A message from the Echo window's page.
     Ipc(String),
+    /// A request for the Browser panel's tools (`echoctl browser`, Claude's `echo_browser`): its id and the request.
+    Browser(String, serde_json::Value),
     /// Close the window, quit, update or change the data folder — once the notes typed in the
     /// window are saved (`Leaving`).
     Leave(Then),
@@ -713,6 +715,7 @@ pub fn run(app: TargetApp, stop: Arc<AtomicBool>) -> ! {
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
         let _ = p.send_event(UiEvent::Menu(e.id));
     }));
+    let proxy_for_browser = proxy.clone();
     let p = proxy.clone();
     std::thread::spawn(move || {
         // `Quit` ends the event loop once the watcher has finished — also if it panics: a quit
@@ -731,6 +734,7 @@ pub fn run(app: TargetApp, stop: Arc<AtomicBool>) -> ! {
         }
     });
 
+    crate::window::browser::watch_requests(move |id, req| drop(proxy_for_browser.send_event(UiEvent::Browser(id, req))));
     let mut ui: Option<Ui> = None;
     // macOS: the app's own menu bar (Echo, Edit), kept for as long as the loop runs.
     #[cfg(target_os = "macos")]
@@ -838,6 +842,17 @@ pub fn run(app: TargetApp, stop: Arc<AtomicBool>) -> ! {
                     }
                 }
             }
+            // The Browser panel's tools: `open` brings the window up; the others act on the view it has.
+            Event::UserEvent(UiEvent::Browser(id, req)) => {
+                // A background run never brings the window up.
+                if req["op"] == "open" && req["bg"] != true && leaving.may_open() {
+                    show_window(target, &mut win, None, &proxy);
+                }
+                match &win {
+                    Some(w) => w.browser_tool(&id, &req),
+                    None => crate::window::browser::answer(&id, Err("the Echo window isn't open: open a page first (browser_open)".into())),
+                }
+            }
             Event::UserEvent(UiEvent::State(s)) => {
                 // Echo's own recording comes first: a plugin hearing the microphone stops; and the webview hears it
                 // only while a plugin holds it.
@@ -846,6 +861,7 @@ pub fn run(app: TargetApp, stop: Arc<AtomicBool>) -> ! {
                         w.stop_plugin_mic("Echo started recording, so the plugin's microphone stopped");
                     }
                     w.follow_mic();
+                    w.browser.follow_files();
                 }
                 // `echoctl app quit` — also when the tray icon couldn't be made (no window then).
                 if app::take_quit_request() {

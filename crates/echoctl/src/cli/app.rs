@@ -49,6 +49,100 @@ pub enum AppCmd {
     },
 }
 
+#[cfg(feature = "tray")]
+#[derive(Subcommand)]
+pub enum BrowserCmd {
+    /// Open a web address, or a file (an .html page, an image, a PDF) in a folder you gave Echo — a thread's folder or
+    /// one given to a plugin — in the window's Browser panel
+    Open { what: String },
+    /// What the page shows: its address, title and an outline of it, each element you can act on with its ref (e12)
+    Snapshot,
+    /// Press an element (its ref from the snapshot)
+    Click { r#ref: String },
+    /// Type text into a field (its ref); --submit presses Enter after it
+    Type {
+        r#ref: String,
+        text: String,
+        #[arg(long)]
+        submit: bool,
+    },
+    /// Choose an option (its value or text) in a list (its ref)
+    Select { r#ref: String, value: String },
+    /// Press a key (ArrowRight, Enter, Escape, a letter…) on an element (--ref) or the page
+    Key {
+        key: String,
+        #[arg(long)]
+        r#ref: Option<String>,
+    },
+    /// Back, forward or reload
+    Navigate {
+        #[arg(value_parser = ["back", "forward", "reload"])]
+        how: String,
+    },
+    /// Wait until a text (or a ref) is on the page, or for a time (at most 10 s)
+    Wait {
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        r#ref: Option<String>,
+        #[arg(long, default_value_t = 5000)]
+        ms: u64,
+    },
+    /// What the page logged and its errors, after message number --since
+    Console {
+        #[arg(long, default_value_t = 0)]
+        since: u64,
+    },
+    /// A PNG of what the panel shows, written to --out
+    Screenshot {
+        #[arg(long)]
+        out: std::path::PathBuf,
+    },
+    /// Echo's MCP server of the Browser panel, for Claude sessions in Echo (stdio)
+    #[command(hide = true)]
+    Mcp {
+        /// A run Echo started in the background: only open, snapshot, screenshot, wait and console
+        #[arg(long)]
+        background: bool,
+    },
+}
+
+#[cfg(feature = "tray")]
+pub fn browser(cmd: BrowserCmd) -> Result<()> {
+    use crate::window::browser::{ask, wait_for};
+    use serde_json::json;
+    use std::time::Duration;
+    let s = Duration::from_secs(10);
+    let v = match cmd {
+        BrowserCmd::Mcp { background } => return crate::window::browser_mcp::serve(background),
+        BrowserCmd::Open { what } => {
+            let url = crate::window::browser::target(&what)?;
+            ask("open", json!({"to": url}), s)?
+        }
+        BrowserCmd::Snapshot => {
+            let v = ask("snapshot", json!({}), s)?;
+            println!("{}\n{}\n\n{}", v["url"].as_str().unwrap_or(""), v["title"].as_str().unwrap_or(""), v["page"].as_str().unwrap_or(""));
+            return Ok(());
+        }
+        BrowserCmd::Click { r#ref } => ask("click", json!({"ref": r#ref}), s)?,
+        BrowserCmd::Type { r#ref, text, submit } => ask("type", json!({"ref": r#ref, "text": text, "submit": submit}), s)?,
+        BrowserCmd::Select { r#ref, value } => ask("select", json!({"ref": r#ref, "value": value}), s)?,
+        BrowserCmd::Key { key, r#ref } => ask("key", json!({"key": key, "ref": r#ref}), s)?,
+        BrowserCmd::Navigate { how } => ask(&how, json!({}), s)?,
+        BrowserCmd::Wait { text, r#ref, ms } => wait_for(text.as_deref(), r#ref.as_deref(), ms, false)?,
+        BrowserCmd::Console { since } => ask("console", json!({"since": since}), s)?,
+        BrowserCmd::Screenshot { out } => {
+            let v = ask("screenshot", json!({}), Duration::from_secs(20))?;
+            let shot = crate::window::browser::shot_file(&v)?;
+            std::fs::copy(&shot, &out)?;
+            let _ = std::fs::remove_file(&shot);
+            json!({"png": out})
+        }
+    };
+    println!("{}", serde_json::to_string_pretty(&v)?);
+    Ok(())
+}
+
 #[derive(Subcommand)]
 pub enum ClaudeCmd {
     /// Install the Echo plugin into Claude Code (adds its marketplace first)

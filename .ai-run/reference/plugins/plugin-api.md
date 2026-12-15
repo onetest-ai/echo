@@ -75,6 +75,7 @@ as U+FFFD, and Echo logs it. Evidence: `capabilities::make_sheet_safe`, `plugins
 | `signin.hosts` | 1–4 plain host names, each once, no IP addresses: the hosts whose sign-in saved on this computer it gets (§ Sign-in) |
 | `signin.keep` | `true`: Echo keeps a sign-in it makes itself for those hosts, its own (§ Sign-in) |
 | `work` | `{}`: its items on My work and in threads' Work (§ Work rows) |
+| `browser` | `{}` (nothing else): its window half opens pages in Echo's Browser panel through `ctx.browser` (§ Client half). The sheet: "Opens web pages, and pages in the folders you gave it, in Echo's Browser panel". Nothing in its host half. Evidence: `capabilities::describe_browser`, `window::plugins::browser_target` |
 | `microphone` | `{}` (nothing else): its window half hears the microphone through `ctx.microphone` (§ Client half). The sheet: "Hears your microphone in its own view: only after you click there, with Echo's recording sign on while it listens, and never while Echo records a call or a memo; it stops when you leave the view. What it hears can go to the addresses it may reach". Nothing in its host half. Evidence: `capabilities::describe_microphone`, `window::plugins::mic_open` |
 | `ai.wrapper` | `{name, command}`: a wrapper profile it offers — `command` one program name (letters, digits, `.`, `_`, `-`), no arguments or path, found on the user's PATH when they add it, never a file of the plugin; `name` up to 40 characters. The sheet: "Offers an AI profile that starts <command> — a program you install yourself — in place of Claude Code; it sees and can change everything Claude in Echo is sent, call transcripts included. You add it in Settings → AI & minutes, if you want it". Only offered: the user adds it (Settings → AI & minutes, `echoctl ai add-wrapper --plugin <id>`); the plugin never makes it the default or picks it for anything. An update naming another program asks again, and the profile keeps its program until the user takes the new one on it (Use it, `echoctl ai update-wrapper <id>`); the plugin off or removed leaves the profile. Its offer is bound to its marketplace: a plugin of the same id from another one offers nothing to that profile. Its jobs (`ctx.claude.run({profile})`) run on a wrapper profile only when it is the user's default. Evidence: `plugins::describe_ai`, `ai::offered`, `ai::plugin_may_name` |
 
@@ -1342,6 +1343,12 @@ Evidence: `jshost::work::check_rows`
   the plugin the request names (on, `uses.echo.jobs`); the click is checked in the page, which every client half shares
   with the user's rights. Echo's jobs run on their own settings with or without the plugin. Evidence:
   `jshost::may_tune_jobs`, `window::plugins::handle`, `jobs::set`
+- `ctx.browser` (manifest `uses.browser`, the plugin on): `open(url)` a web address (http or https; macOS for now), or `open({root,
+  path})` a file in a folder the plugin may read (`root` as `ctx.fs.folders()` names it: one the user gave it, or its
+  threads' folders under `thread_folders`), resolving to the panel's address for it, after which the Browser panel
+  shows it. The page asks Echo (`POST /api/plugin/<id>/browser`), which checks the plugin (on, its sheet naming
+  `uses.browser`: else "<name> didn't ask for the Browser panel when it was installed (uses.browser)") and the path
+  (`grants::readable`), and answers `{value: <address>}` or `{error}`. No click needed. Evidence: `window::plugins::browser_target`
 - `ctx.microphone` (manifest `uses.microphone`, the plugin on): `open(audio)` → a `MediaStream` (`audio`: getUserMedia's
   audio constraints, `true` by default; no video); `close()`; `isOpen()`. `open` throws, before anything is sent, unless
   the page has the user's click or key (`copyAllowed`) and the address shows the plugin's own view (its activity

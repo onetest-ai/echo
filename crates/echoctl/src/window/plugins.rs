@@ -238,6 +238,25 @@ fn reveal(id: &str, root: &str, rel: &str) -> anyhow::Result<()> {
     crate::app::reveal_selected(&path)
 }
 
+// ── a page in the Browser panel (`ctx.browser.open`) ──
+
+/// What a plugin's window half may open in the Browser panel: a web address, or a file in a folder it may read (one the
+/// user gave it, or its threads' folders under `thread_folders`) — the plugin on and its sheet naming `uses.browser`.
+/// The panel's address for it.
+#[cfg(feature = "js")]
+fn browser_target(id: &str, body: &Value) -> anyhow::Result<String> {
+    let Some(p) = crate::plugins::enabled().into_iter().find(|p| p.id == id) else { anyhow::bail!("{id} isn't installed and on") };
+    let m = crate::plugins::read_manifest(&crate::plugins::plugin_dir(&p))?;
+    anyhow::ensure!(m.uses.contains_key("browser"), "{} didn't ask for the Browser panel when it was installed (uses.browser)", m.name);
+    if let Some(url) = body["url"].as_str() {
+        let l = url.to_ascii_lowercase();
+        anyhow::ensure!(l.starts_with("https://") || l.starts_with("http://"), "only a web address (http or https) opens by url");
+        return super::browser::target(url);
+    }
+    let path = crate::grants::readable(id, body["root"].as_str().unwrap_or_default(), body["path"].as_str().unwrap_or_default())?;
+    super::browser::target(&path.to_string_lossy())
+}
+
 pub(super) fn deliver_op(v: &Value) -> Handled {
     match v["op"].as_str().unwrap_or("") {
         "test" => {
@@ -403,6 +422,15 @@ pub(super) fn route(path: &str, req: &Request<Vec<u8>>) -> Option<Response<Cow<'
                 };
                 let r = reveal(id, body["root"].as_str().unwrap_or_default(), body["path"].as_str().unwrap_or_default());
                 return Some(json_reply(r.map_or_else(|e| json!({"error": format!("{e:#}")}), |()| json!({"value": true}))));
+            }
+            // A page for the Browser panel (`ctx.browser.open`): `{url}` or `{root, path}` in a POST body; the window then
+            // opens the address this gives.
+            if let Some(id) = rest.strip_suffix("/browser").filter(|id| crate::plugins::valid_id(id)) {
+                let body = match call_body(req) {
+                    Ok(b) => b,
+                    Err(refused) => return Some(*refused),
+                };
+                return Some(json_reply(browser_target(id, &body).map_or_else(|e| json!({"error": format!("{e:#}")}), |to| json!({"value": to}))));
             }
             // A skill added to, or removed from, the user's own Claude Code (`ctx.claude.installSkill` / `removeSkill`,
             // its page checked the user's click or key): `{name, md}` / `{name}` in a POST body.
@@ -985,5 +1013,42 @@ mod tests {
             std::os::unix::fs::symlink(&out, store.join("audio/link.mp3")).unwrap();
             assert_eq!(got("audio/link.mp3").0, 404);
         }
+    }
+
+    #[test]
+    #[cfg(feature = "js")]
+    fn a_plugin_opens_the_browser_panel_only_with_uses_browser_and_only_its_own_folders_files() {
+        let (_env, root) = crate::paths::testenv::folders("window-plugin-browser");
+        let pages = root.join("Acme pages");
+        std::fs::create_dir_all(&pages).unwrap();
+        std::fs::write(pages.join("plan.html"), "<h1>Plan</h1>").unwrap();
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.html"), "x").unwrap();
+        let mk = root.join("market");
+        for (id, uses) in [("decks", json!({"browser": {}, "folders": {"what": "decks"}})), ("plain", json!({"folders": {"what": "decks"}}))] {
+            let d = mk.join("plugins").join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("echo-plugin.json"), json!({"id": id, "name": id, "version": "0.1.0", "uses": uses}).to_string()).unwrap();
+        }
+        let list: Vec<Value> = ["decks", "plain"].iter().map(|id| json!({"id": id, "source": format!("./plugins/{id}")})).collect();
+        std::fs::write(mk.join("echo-marketplace.json"), json!({"name": "t", "plugins": list}).to_string()).unwrap();
+        let name = crate::plugins::market_add(mk.to_str().unwrap(), Some("t")).unwrap();
+        crate::plugins::refresh(&name).unwrap();
+        for id in ["decks", "plain"] {
+            let agreed = crate::plugins::review(id, Some(&name)).unwrap().uses;
+            crate::plugins::install(id, Some(&name), &agreed).unwrap();
+            crate::grants::grant(id, &pages).unwrap();
+        }
+        let real = dunce::canonicalize(&pages).unwrap();
+        let ask = |id: &str, body: Value| native("POST", &format!("/api/plugin/{id}/browser"), body.to_string().into_bytes()).1;
+        let opened = ask("decks", json!({"root": real.display().to_string(), "path": "plan.html"}));
+        assert!(opened["value"].as_str().is_some_and(|u| u.starts_with("echo-file://") && u.ends_with("/plan.html")), "{opened}");
+        assert_eq!(ask("decks", json!({"url": "https://acme.example/plan"}))["value"], "https://acme.example/plan");
+        assert!(ask("decks", json!({"url": "file:///etc/hosts"}))["error"].as_str().is_some_and(|e| e.contains("web address")));
+        assert!(ask("decks", json!({"root": real.display().to_string(), "path": "../outside/secret.html"}))["error"].is_string());
+        assert!(ask("decks", json!({"root": outside.display().to_string(), "path": "secret.html"}))["error"].is_string());
+        let refused = ask("plain", json!({"url": "https://acme.example/plan"}));
+        assert!(refused["error"].as_str().is_some_and(|e| e.contains("didn't ask for the Browser panel")), "{refused}");
     }
 }

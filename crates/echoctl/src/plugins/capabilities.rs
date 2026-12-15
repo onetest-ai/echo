@@ -32,6 +32,7 @@ pub(super) const CAPABILITIES: &[Capability] = &[
     Capability { id: "scripts", ready: true, describe: super::scripts::describe_scripts },
     Capability { id: "ai", ready: true, describe: describe_ai },
     Capability { id: "microphone", ready: true, describe: describe_microphone },
+    Capability { id: "browser", ready: true, describe: describe_browser },
     Capability { id: "m365", ready: true, describe: describe_m365 },
     Capability { id: "me", ready: true, describe: describe_me },
     Capability { id: "skills", ready: true, describe: describe_skills },
@@ -81,6 +82,17 @@ pub(super) fn describe_microphone(v: &Value) -> Result<String> {
         bail!("“microphone” is {{}}");
     }
     Ok(MICROPHONE_LINE.into())
+}
+
+/// The sheet's line for `uses.browser` (`ctx.browser.open`).
+pub const BROWSER_LINE: &str = "Opens web pages, and pages in the folders you gave it, in Echo's Browser panel";
+
+/// `uses.browser: {}`: its window part opens pages in the Browser panel.
+pub(super) fn describe_browser(v: &Value) -> Result<String> {
+    if !v.as_object().is_some_and(|o| o.is_empty()) {
+        bail!("“browser” is {{}}");
+    }
+    Ok(BROWSER_LINE.into())
 }
 
 /// `uses.work: {}`: its items (a review asked of you, an issue assigned to you) beside Echo's tasks, never in a ledger.
@@ -710,6 +722,13 @@ mod tests {
         for bad in [serde_json::json!(true), serde_json::json!({"always": true}), serde_json::json!("yes")] {
             assert!(describe_microphone(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_plugin_asks_for_the_browser_panel_as_an_empty_object_and_the_sheet_says_so() {
+        let uses = serde_json::json!({"browser": {}});
+        assert_eq!(describe(uses.as_object().unwrap()).unwrap(), vec![BROWSER_LINE.to_string()]);
+        assert!(describe_browser(&serde_json::json!(true)).is_err());
     }
 
     #[test]

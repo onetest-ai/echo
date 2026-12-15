@@ -175,6 +175,12 @@ pub fn session_as(p: &crate::ai::Profile, exe: &Path, settings: &Path, usage: &s
     if let Some(f) = crate::jshost::mcp::config(exe, place == Place::Read) {
         args.extend(["--mcp-config".to_string(), f, "--allowedTools".into(), format!("mcp__{}", crate::jshost::mcp::SERVER)]);
     }
+    // The window's Browser panel: a run Echo started on its own (a routine, Yolo, a reading run) only opens, reads and
+    // looks; its tools allowed without asking.
+    #[cfg(feature = "tray")]
+    if let Some(f) = crate::window::browser_mcp::config(exe, matches!(who, Who::Run(_)) || place == Place::Read) {
+        args.extend(["--mcp-config".to_string(), f, "--allowedTools".into(), format!("mcp__{}", crate::window::browser_mcp::SERVER)]);
+    }
     Ok(args)
 }
 

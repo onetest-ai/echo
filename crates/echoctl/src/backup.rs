@@ -103,10 +103,12 @@ fn left_out(root: Root, rel: &str) -> Option<&'static str> {
     // recordings, a call's minutes run, claim and transcription marker, a call's mark of coming from another
     // computer: never backed up nor shared (on another computer it would be "recovered", or record a call).
     if root == Root::Data {
-        const RUNNING: [&str; 20] = [
+        const RUNNING: [&str; 21] = [
             ".echo/watch.json", ".echo/sessions.json", ".echo/session-history.json", ".echo/plugin-events.jsonl", ".echo/claude-versions", ".echo/ax",
             ".echo/agenda.json", ".echo/calendar-failed.json", ".echo/series-armed.json", ".echo/armed.json", ".echo/scheduled.json", ".echo/events.jsonl",
             ".echo/events.1.jsonl", ".echo/app.log", ".echo/health.json", ".echo/quit.asking", ".echo/quit.cancelled", ".echo/attention.json", "bin", ".echo/app.log.1",
+            // The Browser panel's tool requests, answers, screenshots and Claude's call log.
+            ".echo/browser",
         ];
         let in_call = low.starts_with("calls/") && low.matches('/').count() >= 2;
         let call_state = in_call && (["notes-run.json", ".claimed", ".notes-before-run.md", ".actions-before-run.json", SYNCED, ".transcribing"].contains(&name) || name.starts_with("actions.new"));
@@ -806,6 +808,8 @@ mod tests {
             (Root::Data, ".echo/watch.json"),
             (Root::Data, ".echo/events.jsonl"),
             (Root::Data, ".echo/app.log"),
+            (Root::Data, ".echo/browser/calls.jsonl"),
+            (Root::Data, ".echo/browser/1-2-3.request"),
             (Root::Data, "calls/x/.transcribing"),
             (Root::Data, "recall/intake/knowledge.sqlite-wal"),
             (Root::Data, "recall/intake/facts.bak/2026-11-09/a.json"),
