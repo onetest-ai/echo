@@ -136,6 +136,13 @@
    "priority": "medium",
    "check": "person",
    "axes": []
+  },
+  {
+   "id": "F-WS-18",
+   "feature": "An address on this computer (a dev server, `http://localhost:3000`) opens in the Browser panel only when the user types it into the address bar, and then that site's own pages; `echoctl browser open`, Claude's tools and a page's links to it are refused",
+   "priority": "medium",
+   "check": "person",
+   "axes": []
   }
  ]
 }

@@ -46,7 +46,8 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !e.target.classList || !e.target.classList.contains('browser-address')) return
   const to = e.target.value.trim()
-  if (to) send({ cmd: 'browser_open', to: /^[a-z][a-z0-9+.-]*:|^[/~]/i.test(to) ? to : `https://${to}` })
+  // A dev server on this computer is plain http; anything else without a scheme, https.
+  if (to) send({ cmd: 'browser_open', typed: true, to: /^[a-z][a-z0-9+.-]*:(?!\d)|^[/~]/i.test(to) ? to : /^(localhost|127\.|\[::1\])/i.test(to) ? `http://${to}` : `https://${to}` })
 })
 
 /** Echo opened a page in the Browser panel: the panel shows. */
