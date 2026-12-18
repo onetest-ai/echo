@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.10.20",
+    "items": [
+      { "icon": "fix", "title": "Pages that fail no longer close Echo", "text": "When a page in the side panel's browser can't load, Echo and your Claude session stay open and Claude is told the page didn't load.", "open": "today" },
+      { "icon": "layout", "title": "Open your local dev server", "text": "Type an address on this computer, like localhost:3000, into the side panel's browser to see the site you're building.", "open": "today" }
+    ]
+  },
+  {
     "version": "0.10.19",
     "items": [
       { "icon": "layout", "title": "A browser in the side panel", "text": "Open web pages and the HTML pages in your threads' folders in the right panel, and Claude can show you what it built there and check it.", "open": "today" }

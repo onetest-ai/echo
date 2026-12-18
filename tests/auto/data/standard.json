@@ -160,6 +160,7 @@
       "^config/telemetry/",
       "^config/minutes-run/echo-mcp-[^/]+\\.json$",
       "^config/minutes-run/echo-plugins-mcp(-read)?\\.json$",
+      "^config/minutes-run/echo-browser-mcp(-background)?\\.json$",
       "^config/plugins/offers/[^/]+\\.json$",
       "^config/claude/ollama/",
       "^config/claude/[^/]+\\.lock$",
