@@ -92,6 +92,7 @@ pub fn target(what: &str) -> anyhow::Result<String> {
     if let Some(rest) = lower.strip_prefix(&format!("{SCHEME}://")) {
         return known(what, rest);
     }
+    anyhow::ensure!(!what.contains("://"), "{what}: the Browser panel opens web addresses (http, https) and files by their path in a folder you gave Echo");
     let path = match what.strip_prefix("~/") {
         Some(rest) => dirs::home_dir().unwrap_or_default().join(rest),
         None => PathBuf::from(what),
@@ -513,7 +514,18 @@ impl Browser {
 
     /// The address the view shows, if it shows one.
     pub fn url(&self) -> Option<String> {
-        self.view.borrow().as_ref().and_then(|v| v.url().ok())
+        let view = self.view.borrow();
+        let v = view.as_ref()?;
+        // wry unwraps the view's address, which WebKit leaves empty while no page has loaded (the first one failed or
+        // was refused): read it here instead.
+        #[cfg(target_os = "macos")]
+        {
+            use wry::WebViewExtMacOS;
+            // SAFETY: on the main thread, the view alive for the call.
+            unsafe { v.webview().URL() }.and_then(|u| u.absoluteString()).map(|s| s.to_string())
+        }
+        #[cfg(not(target_os = "macos"))]
+        v.url().ok()
     }
 
     /// Each tick: a local page whose files changed on disk (Claude rebuilt it) loads again, where the user was.
@@ -549,6 +561,9 @@ impl Browser {
         let Some(v) = view.as_ref() else {
             return done(Err("nothing is open in the Browser panel: open a page first (browser_open)".into()));
         };
+        if self.url().is_none() {
+            return done(Err("the page in the Browser panel didn't load (no such address, no network, a certificate the computer doesn't trust, or a sign-in it asks for): open another".into()));
+        }
         match op {
             "back" | "forward" | "reload" => {
                 let js = match op { "back" => "history.back()", "forward" => "history.forward()", _ => "location.reload()" };
@@ -714,5 +729,12 @@ mod tests {
     #[test]
     fn a_web_address_is_opened_as_it_is() {
         assert_eq!(target("https://acme.example/plan").unwrap(), "https://acme.example/plan");
+    }
+
+    #[test]
+    fn an_address_of_another_kind_is_refused_as_such_not_as_a_missing_file() {
+        for u in ["ftp://ftp.acme.example/", "file:///etc/hosts"] {
+            assert!(format!("{}", target(u).unwrap_err()).contains("web addresses (http, https)"), "{u}");
+        }
     }
 }
