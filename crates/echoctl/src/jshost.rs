@@ -386,7 +386,7 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>) {
     // The plugins whose JavaScript was interrupted in this round.
     let was_cut = std::cell::RefCell::new(Vec::<String>::new());
     loop {
-        let msg = rx.recv_timeout(tick_every.saturating_sub(last_tick.elapsed()));
+        let msg = rx.recv_timeout(idle_wait(TIMERS.load(Ordering::Relaxed), tick_every, last_tick.elapsed()));
         let mut slice = |f: &mut dyn FnMut()| {
             *started.lock().unwrap() = Some(Instant::now());
             f();
@@ -566,6 +566,12 @@ fn run(rx: Receiver<Msg>, tx: Sender<Msg>) {
             *w = plugins.iter().map(|(id, p)| (id.clone(), p.calls.len())).collect();
         }
     }
+}
+
+/// How long the host waits for a message: until the next tick is due, or a whole tick in a process that runs no
+/// timers, where no tick ever comes.
+fn idle_wait(timers: bool, tick_every: Duration, since_tick: Duration) -> Duration {
+    if timers { tick_every.saturating_sub(since_tick) } else { tick_every }
 }
 
 fn set_current(current: &Mutex<Current>, id: &str) {
@@ -3848,4 +3854,15 @@ mod tests {
         sync();
     }
 
+    #[test]
+    fn a_host_without_timers_waits_a_whole_tick_never_zero() {
+        let tick = Duration::from_secs(1);
+        // No tick ever resets the clock there: an hour on, it still waits (it span a core, #957).
+        for since in [Duration::ZERO, tick, Duration::from_secs(3600)] {
+            assert_eq!(idle_wait(false, tick, since), tick, "{since:?}");
+        }
+        // With timers the wait ends when the next tick is due.
+        assert_eq!(idle_wait(true, tick, Duration::from_millis(400)), Duration::from_millis(600));
+        assert_eq!(idle_wait(true, tick, Duration::from_secs(5)), Duration::ZERO);
+    }
 }
