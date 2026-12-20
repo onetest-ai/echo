@@ -1,5 +1,11 @@
 [
   {
+    "version": "0.10.21",
+    "items": [
+      { "icon": "fix", "title": "Idle Claude sessions stop using CPU", "text": "A Claude session opened from Echo no longer keeps a processor core busy while it waits, so your computer stays cooler and the battery lasts longer.", "open": "today" }
+    ]
+  },
+  {
     "version": "0.10.20",
     "items": [
       { "icon": "fix", "title": "Pages that fail no longer close Echo", "text": "When a page in the side panel's browser can't load, Echo and your Claude session stay open and Claude is told the page didn't load.", "open": "today" },
